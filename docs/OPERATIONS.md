@@ -67,6 +67,10 @@ npm run dev        # npm run build, then npm start on http://localhost:3000
   with the `vercel.json` headers, and the four API routes. Restart after rebuilding.
 - `npm run build` and `npm start` read `.env.local` if it exists (ignored by Git; see `.env.example`). A private
   build needs the `STUDIO_PRIVATE_*` paths below; Live locally also needs the Live variables.
+- Text files are checked out with LF line endings on every platform (`.gitattributes`), as in CI and on Vercel; the
+  tests and the generated `vercel.json` and `api/` files depend on it. A Windows checkout made before this rule keeps
+  its CRLF files until you refresh it once: commit or stash your changes, then run `git rm -r --cached -q .` and
+  `git reset --hard`.
 
 ## Tests and CI
 

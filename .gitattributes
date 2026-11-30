@@ -1,3 +1,6 @@
+# Text files use LF in the repository and in every working tree, whatever core.autocrlf says, so tests, generated
+# files (vercel.json, api/) and built output match CI and Vercel on Windows too.
+* text=auto eol=lf
 *.pdf binary
 *.png binary
 *.ico binary
