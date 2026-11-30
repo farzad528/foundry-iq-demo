@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { createLocalServer, listenAddress, proxyTrusted } from './serve.mjs';
-import { APP_PACKAGE, packageEntries, packagePathAllowed, parseArgs, zipArchive } from './deploy-appservice.mjs';
+import { APP_PACKAGE, packageEntries, packagePathAllowed, parseArgs, waitForHealth, zipArchive } from './deploy-appservice.mjs';
 import { createTokenProvider, managedIdentity, IDENTITY_API_VERSION, SEARCH_TOKEN_RESOURCE } from '../lib/managed-identity.mjs';
 import { clientAddress, clientBucket, createRateLimiter, rateLimitSettings } from '../lib/rate-limit.mjs';
 
@@ -118,9 +118,13 @@ test('Search tokens come from the identity endpoint, are cached until shortly be
   assert.equal(await provider.getToken(IDENTITY), `${TOKEN}1`, 'cached while more than 5 minutes remain');
   assert.equal(requests.length, 1);
   now += 2 * 60 * 1000;
-  assert.equal(await provider.getToken(IDENTITY), `${TOKEN}2`, 'refreshed 5 minutes before expiry');
-  assert.equal(requests.length, 2);
-  // A caller that stops waiting does not cancel the shared request for others.
+  assert.equal(await provider.getToken(IDENTITY), `${TOKEN}1`, 'within 5 minutes of expiry the cached token still serves the request…');
+  assert.equal(requests.length, 2, '…while one background refresh starts');
+  assert.equal(await provider.getToken(IDENTITY), `${TOKEN}1`);
+  assert.equal(requests.length, 2, 'concurrent callers share that refresh');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(await provider.getToken(IDENTITY), `${TOKEN}2`, 'then the refreshed token is used');
+  // With less than a minute left, a request waits for a new token; a caller that stops waiting doesn't cancel it for others.
   now += 3600 * 1000;
   const cancelled = new AbortController();
   const waiting = provider.getToken(IDENTITY, cancelled.signal);
@@ -155,6 +159,24 @@ test('identity endpoint failures are value-free, are not retried and leave the n
   }
   reply = () => tokenResponse(Math.floor(now / 1000) + 3600);
   assert.equal(await provider.getToken(IDENTITY), TOKEN);
+  // The platform endpoint can take several seconds on its first calls (about 5 s observed on App Service): within the timeout it succeeds.
+  const slow = createTokenProvider({ clock: () => now, timeoutMs: 120, fetchImpl: async () => {
+    await new Promise(resolve => setTimeout(resolve, 60));
+    return tokenResponse(Math.floor(now / 1000) + 3600);
+  } });
+  assert.equal(await slow.getToken(IDENTITY), TOKEN);
+  // A failed background refresh keeps the still-valid token in use and is attempted again by the next request.
+  let refreshCalls = 0;
+  let fail = false;
+  const flaky = createTokenProvider({ clock: () => now, fetchImpl: async () => { refreshCalls += 1;
+    return fail ? new Response('', { status: 500 }) : tokenResponse(Math.floor(now / 1000) + 3600); } });
+  await flaky.getToken(IDENTITY);
+  now += 57 * 60 * 1000;
+  fail = true;
+  assert.equal(await flaky.getToken(IDENTITY), TOKEN);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(await flaky.getToken(IDENTITY), TOKEN);
+  assert.equal(refreshCalls, 3, 'one refresh attempt per request, never a retry loop');
   // A short-lived token is reused for half its lifetime rather than refetched on every call.
   const short = createTokenProvider({ clock: () => now, fetchImpl: async () => { calls += 1; return Response.json({ access_token: TOKEN, expires_in: 120 }); } });
   const start = calls;
@@ -285,4 +307,16 @@ test('the deploy helper validates its arguments and never writes the private pac
   assert.equal(packagePathAllowed(join(root, 'dist', 'studio.zip'), root), true);
   assert.equal(packagePathAllowed(join(root, 'docs', 'studio.zip'), root), false);
   assert.equal(packagePathAllowed(join(tmpdir(), 'elsewhere', 'studio.zip'), root), true);
+});
+
+test('after a deployment the helper waits for /api/health instead of the CLI startup tracking', async () => {
+  const replies = [() => { throw new TypeError('fetch failed'); }, () => new Response('starting', { status: 503 }),
+    () => Response.json({ status: 'ok', live: 'configured', searchAuth: 'managed_identity' })];
+  const seen = [];
+  const health = await waitForHealth('https://studio.azurewebsites.net', { sleep: async () => {},
+    fetchImpl: async url => { seen.push(url); return replies[seen.length - 1](); } });
+  assert.equal(health.searchAuth, 'managed_identity');
+  assert.deepEqual(seen, Array(3).fill('https://studio.azurewebsites.net/api/health'));
+  await assert.rejects(waitForHealth('https://studio.azurewebsites.net', { attempts: 2, sleep: async () => {},
+    fetchImpl: async () => new Response('down', { status: 503 }) }), /did not answer/);
 });

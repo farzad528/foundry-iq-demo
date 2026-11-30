@@ -173,20 +173,41 @@ async function main(options) {
   const archive = zipArchive(packageEntries());
   const temporary = options.package ? null : mkdtempSync(join(tmpdir(), 'studio-appservice-'));
   const target = options.package ? resolve(options.package) : join(temporary, 'studio-appservice.zip');
+  // The package holds the private server bundle: remove it even if the operator interrupts the deployment.
+  const interrupted = () => { if (temporary) rmSync(temporary, { recursive: true, force: true }); process.exit(130); };
+  process.once('SIGINT', interrupted);
   try {
     writeFileSync(target, archive, { mode: 0o600 });
     process.stdout.write(`Packaged ${(archive.length / 1048576).toFixed(1)} MB${options.package ? ` at ${target}` : ''}. Startup command: ${STARTUP_COMMAND}\n`);
     if (!options.name) return;
     const scope = options.subscription ? ['--subscription', options.subscription] : [];
     process.stdout.write(`Deploying to App Service ${options.name} with your Azure CLI sign-in (az webapp deploy).\n`);
+    // The CLI's startup tracking can wait indefinitely on Linux; this script checks /api/health itself instead.
     az(['webapp', 'deploy', '--resource-group', options.resourceGroup, '--name', options.name, '--src-path', target,
-      '--type', 'zip', '--clean', 'true', '--restart', 'true', '--only-show-errors', ...scope]);
+      '--type', 'zip', '--clean', 'true', '--restart', 'true', '--track-status', 'false', '--only-show-errors', ...scope]);
     const host = az(['webapp', 'show', '--resource-group', options.resourceGroup, '--name', options.name,
       '--query', 'defaultHostName', '--output', 'tsv', '--only-show-errors', ...scope], { capture: true }).trim();
-    process.stdout.write(`Deployed. Verify https://${host}/api/health (live: configured) and run the validation checklist in docs/OPERATIONS.md.\n`);
+    process.stdout.write(`Deployed. Waiting for https://${host}/api/health …\n`);
+    const health = await waitForHealth(`https://${host}`);
+    process.stdout.write(`Healthy: live ${health.live}${health.searchAuth ? ` (${health.searchAuth})` : ''}${health.industryGraph ? `, industry graph ${health.industryGraph}` : ''}${
+      health.rateLimit ? `, rate limit ${health.rateLimit.requestsPerMinute}/min` : ''}. Run the validation checklist in docs/OPERATIONS.md.\n`);
   } finally {
+    process.removeListener('SIGINT', interrupted);
     if (temporary) rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+/** Polls /api/health until the new deployment answers (a restart takes about a minute on B1), or fails after the deadline. */
+export async function waitForHealth(origin, { fetchImpl = fetch, attempts = 30, intervalMs = 10000, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetchImpl(`${origin}/api/health`, { signal: AbortSignal.timeout(30000) });
+      const body = response.ok ? await response.json() : null;
+      if (body?.status === 'ok') return body;
+    } catch { /* the site is still restarting */ }
+    if (attempt < attempts) await sleep(intervalMs);
+  }
+  fail(`${origin}/api/health did not answer after the deployment. Check the log stream: az webapp log tail.`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
