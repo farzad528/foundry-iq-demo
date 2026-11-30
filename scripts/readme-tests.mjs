@@ -9,7 +9,7 @@ import { documentLanguages } from '../config/studio-languages.mjs';
 
 const root = new URL('../', import.meta.url);
 const readme = readFileSync(new URL('README.md', root), 'utf8');
-const APP = 'https://foundry-iq-demo-studio.vercel.app';
+const APP = 'https://foundry-iq-demo-studio.azurewebsites.net';
 const industries = JSON.parse(readFileSync(new URL('config/studio-industries.json', root), 'utf8')).industries;
 const section = heading => {
   const start = readme.indexOf(`\n## ${heading}\n`);

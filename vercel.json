@@ -35,6 +35,17 @@
       "source": "/playground",
       "destination": "/",
       "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "foundry-iq-demo-studio.vercel.app"
+        }
+      ],
+      "destination": "https://foundry-iq-demo-studio.azurewebsites.net/:path*",
+      "permanent": true
     }
   ],
   "headers": [

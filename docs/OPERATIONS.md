@@ -8,7 +8,7 @@ How the app is built, run, tested, deployed and rolled back. The overview is in 
 - [Build and deploy](#build-and-deploy)
 - [Production deployment (Vercel)](#production-deployment-vercel): environment variables, scope, limits, Azure changes and rollback
 - [Industry demos](#industry-demos-behind-build-configuration)
-- [Azure App Service](#azure-app-service): public, keyless hosting on Azure, run in parallel with Vercel until cutover
+- [Azure App Service](#azure-app-service): public, keyless hosting on Azure, the production host since the Vercel cutover
 - [Revoke or rotate keys](#revoke-or-rotate-keys)
 - [Validation checklist](#validation-checklist)
 
@@ -104,6 +104,12 @@ npm run test:browser             # builds, then drives the local app in headless
 repository with `main` as its production branch, so merging to `main` deploys to https://foundry-iq-demo-studio.vercel.app/.
 `main` is protected (locked, with a required code-owner review), so the merge is the owner's approval.
 
+**The Vercel production domain redirects to Azure App Service.** Every request to `foundry-iq-demo-studio.vercel.app`
+gets a permanent 308 redirect to the same path and query on https://foundry-iq-demo-studio.azurewebsites.net, so
+existing links (including `aka.ms/foundryiq-demo`) keep working. The rule is host-scoped in the generated `vercel.json`
+(`VERCEL_PRODUCTION_HOST`, `AZURE_APP_ORIGIN` in `scripts/build-vercel.mjs`): preview and deployment URLs still serve
+the build. To undo it, remove that rule, regenerate `vercel.json` and merge.
+
 - Vercel runs `npm ci`, then `npm run build:vercel` (the `buildCommand` in `vercel.json`). `scripts/vercel-build.mjs`
   unpacks the Production Secret `STUDIO_PRIVATE_BUNDLE` into a temporary directory outside the checkout, runs
   `scripts/build-vercel.mjs` (offline checks and the public-output scan, exactly as below) and deletes the files.
@@ -142,8 +148,9 @@ variables per deployment. The packing script validates the inputs and refuses to
 
 ## Production deployment (Vercel)
 
-The app runs on the owner's personal, non-commercial Vercel Hobby project at
-https://foundry-iq-demo-studio.vercel.app/. **Azure AI Search is its only runtime
+The app ran on the owner's personal, non-commercial Vercel Hobby project at
+https://foundry-iq-demo-studio.vercel.app/, which now redirects to Azure App Service (see
+[Build and deploy](#build-and-deploy)). **Azure AI Search is its only runtime
 dependency**: `foundry-iq-demos` for every scenario, plus a dedicated graph service
 for industry S08/S09, both reached with query keys. There is no Blob
 ledger, Key Vault, session secret or model key; model calls are made by the Search
@@ -472,7 +479,7 @@ re-record. The query key reads these public-domain indexes too.
 
 ## Azure App Service
 
-An alternative host on Azure, run **in parallel with Vercel until cutover**: one Linux web app (Node 26) runs
+The production host: the Vercel production domain redirects here (see [Build and deploy](#build-and-deploy)). One Linux web app (Node 26) runs
 `scripts/serve.mjs`, which serves the same `dist/vercel` build (the static UI with the same CSP and headers, and the four
 API routes) from one origin. Live uses the web app's **system-assigned managed identity** instead of query keys. The site
 is public with the app's rate limit, and the deployment (SCM) endpoint accepts only the corporate network. Deployment uses
@@ -600,9 +607,12 @@ After deploying, check `https://<default host name>/api/health` (`live: configur
 `az webapp deploy`. Pause Live with `az webapp config appsettings set -g $rg -n $app --settings LIVE_ENABLED=false`, or
 stop the site with `az webapp stop`. Revoke Search access by deleting the two role assignments.
 
-**Cutover.** Keep Vercel running until the App Service passes the checklist, then switch the share link. Afterwards,
-delete the Vercel query keys (see below). On the public site the app's rate limit stands in for the Vercel Firewall rule
-(per instance, so it is best effort). To make the site corporate-network-only, see the note under the one-time setup.
+**Cutover.** The Vercel production domain now redirects to this site (permanent 308, path and query kept). Merging to
+`main` still deploys Vercel automatically, but App Service deploys only with the script above, so deploy each new `main`
+commit to App Service to keep the public site current. Vercel's Functions and query keys stay in place until Search
+local auth is turned off; then delete the Vercel query keys (see below). On the public site the app's rate limit stands
+in for the Vercel Firewall rule (per instance, so it is best effort). To make the site corporate-network-only, see the
+note under the one-time setup.
 
 ## Revoke or rotate keys
 
