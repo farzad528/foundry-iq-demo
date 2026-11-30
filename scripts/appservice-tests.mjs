@@ -186,6 +186,12 @@ test('client addresses ignore spoofable headers unless a trusted front end set t
   assert.equal(clientBucket('::ffff:127.0.0.1'), '127.0.0.1');
   assert.equal(clientBucket('[2001:db8:1:2:3:4:5:6]:443'), '2001:0db8:0001:0002::/64');
   assert.equal(clientBucket('2001:db8:1:2::9'), clientBucket('2001:db8:1:2:ffff::1'));
+  // The groups after "::" stay in the prefix, whatever the spelling.
+  assert.equal(clientBucket('2001::1:2:3:4:5'), '2001:0000:0000:0001::/64');
+  assert.equal(clientBucket('2001::1:2:3:4:5'), clientBucket('2001:0:0:1:2:3:4:5'));
+  assert.notEqual(clientBucket('2001::1:2:3:4:5'), clientBucket('2001::2:2:3:4:5'));
+  assert.equal(clientBucket('[2001::abcd:1:2:3:4]:443'), '2001:0000:0000:abcd::/64');
+  assert.equal(clientBucket('::1.2.3.4'), '0000:0000:0000:0000::/64');
   assert.equal(clientBucket('fe80::1%eth0'), 'fe80:0000:0000:0000::/64');
   assert.equal(clientBucket('::1'), '0000:0000:0000:0000::/64');
   for (const bad of ['', 'not-an-ip', '999.1.1.1', undefined]) assert.equal(clientBucket(bad), 'unknown');
