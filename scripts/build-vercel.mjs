@@ -19,6 +19,7 @@ const out = join(root, 'dist', 'vercel');
 export const sampleFiles = () => readdirSync('samples').filter(name => /^zava-[a-z0-9-]+\.(?:md|csv|pdf|svg)$/.test(name)).sort().map(name => `samples/${name}`);
 export const serverConfigFiles = () => readdirSync('config').filter(name => /^studio-(?!recorded)[a-z-]+\.(?:mjs|json)$/.test(name)).sort().map(name => `config/${name}`);
 export const SERVER_MODULES = Object.freeze(['lib/protocol.mjs', 'lib/normalize.mjs', 'lib/studio.mjs', 'lib/native-graph.mjs', 'lib/industry.mjs', 'lib/industry-graph.mjs',
+  'lib/managed-identity.mjs', 'lib/rate-limit.mjs',
   'lib/search-adapter.mjs', 'lib/evidence-note.mjs', 'lib/vercel-app.mjs']);
 const sampleImages = [['zava-hat-blue', 0], ['zava-hat-red', 1], ['zava-bowl-blue', 3]];
 const VECTORIZER = 'zava-text-vectorizer';

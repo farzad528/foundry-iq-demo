@@ -53,10 +53,10 @@ const attestations = (schema = productsSchema(), etag = '"e1"', extra = []) => (
 const searchResponse = () => new Response(JSON.stringify({ '@odata.count': 1, value: [{ id: 'DRILL-1001', title: 'Compact hammer drill',
   content: 'Light hammer drill for brick.', url: '/samples/zava-catalog.csv', scope: 'public', '@search.score': 2.5 }] }),
 { status: 200, headers: { 'content-type': 'application/json', 'request-id': 'svc-request-1' } });
-function harness({ handler = async () => searchResponse(), schema, etag, limits, config = liveConfig, extra = [], industries, recorded, notes } = {}) {
+function harness({ handler = async () => searchResponse(), schema, etag, limits, config = liveConfig, extra = [], industries, recorded, notes, fetchIdentity } = {}) {
   const calls = [];
   const logs = [];
-  const app = createVercelApp({ liveConfig: config, attestations: attestations(schema, etag, extra), limits, log: event => logs.push(event), industries, recorded, notes,
+  const app = createVercelApp({ liveConfig: config, attestations: attestations(schema, etag, extra), limits, log: event => logs.push(event), industries, recorded, notes, fetchIdentity,
     fetchUpstream: async (url, init) => { calls.push({ url, init }); return handler(url, init); } });
   return { app, calls, logs };
 }
@@ -1333,7 +1333,7 @@ const gTopicRows = id => {
   }
   return rows;
 };
-function graphHarness(id = 'energy', { handler, recorded } = {}) {
+function graphHarness(id = 'energy', { handler, recorded, fetchIdentity } = {}) {
   gData(id).sourceOfBlob[gHash(TEST_BLOB)] = 'NRG-TEST-1';
   gData(id).sourceUrls['NRG-TEST-1'] = 'https://www.eia.gov/todayinenergy/detail.php?id=1';
   const firstLeaf = gData(id).topics.leaves.find(leaf => leaf.title);
@@ -1355,7 +1355,7 @@ function graphHarness(id = 'energy', { handler, recorded } = {}) {
   const bindings = industryBindingsFrom(privateIndustryBinding(enabled), attestations(undefined, undefined, industryEntries(enabled)), enabled);
   const graph = { service: 'fiq-industry-test', apiVersion: AGENTIC_SEARCH_API_VERSION, industries: { [id]: gBinding(id) },
     attestations: { service: 'fiq-industry-test', apiVersion: SEARCH_API_VERSION, entries: gSchemas(id) } };
-  return harness({ extra: industryEntries(enabled), industries: { enabled, bindings, graph }, recorded,
+  return harness({ extra: industryEntries(enabled), industries: { enabled, bindings, graph }, recorded, fetchIdentity,
     handler: async (url, init) => url.startsWith(G_ENDPOINT) ? (handler || graphHandler)(url, init) : industryHandler(url, init) });
 }
 const gBody = (id, scenarioId, query) => ({ industry: id, scenarioId, mode: 'live', query, topK: 10, language: 'en' });
@@ -1669,4 +1669,106 @@ test('a Vercel build unpacks the bundle into private file paths, and production 
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+// Azure App Service: keyless Search through the platform's managed identity, and the optional per-client rate limit.
+const IDENTITY_ENV = { IDENTITY_ENDPOINT: 'http://169.254.129.4:8081/msi/token', IDENTITY_HEADER: 'identity-header-for-tests-0001' };
+const MI_TOKEN = 'eyJ0eXAiOiJKV1QifQ.test-only-managed-identity-token.c2lnbmF0dXJl';
+const miEnv = (patch = {}) => env({ AZURE_SEARCH_QUERY_KEY: undefined, ...IDENTITY_ENV, ...patch });
+function identityHarness(identity) {
+  let now = 1_800_000_000_000;
+  const calls = [], identityCalls = [], logs = [];
+  const app = createVercelApp({ liveConfig, attestations: attestations(), log: event => logs.push(event), clock: () => now,
+    fetchUpstream: async (url, init) => { calls.push({ url, init }); return searchResponse(); },
+    fetchIdentity: async (url, init) => { identityCalls.push({ url, init }); return identity ? identity()
+      : Response.json({ access_token: MI_TOKEN, expires_on: String(Math.floor(now / 1000) + 3600), token_type: 'Bearer' }); } });
+  return { app, calls, identityCalls, logs, advance: ms => { now += ms; } };
+}
+
+test('without a query key, Live uses the App Service managed identity: Search-only bearer tokens, cached and never shown', async () => {
+  const status = liveStatus(miEnv(), 'foundry-iq-demos');
+  assert.equal(status.ready, true);
+  assert.equal(status.key, undefined);
+  assert.equal(liveStatus(env({ ...IDENTITY_ENV, AZURE_SEARCH_QUERY_KEY: 'bad key!' })).ready, false, 'an invalid key never falls back to the identity');
+  assert.match(liveStatus(miEnv({ IDENTITY_HEADER: undefined })).reason, /missing AZURE_SEARCH_QUERY_KEY \(or a managed identity\)/);
+  assert.equal(graphServiceStatus({ AZURE_SEARCH_GRAPH_ENDPOINT: 'https://fiq-industry-test.search.windows.net', ...IDENTITY_ENV }).ready, true);
+  assert.equal(graphServiceStatus({ AZURE_SEARCH_GRAPH_ENDPOINT: 'https://fiq-industry-test.search.windows.net', ...IDENTITY_ENV, AZURE_SEARCH_GRAPH_QUERY_KEY: 'bad key!' }).ready, false);
+  const { app, calls, identityCalls, logs, advance } = identityHarness();
+  const health = await (await app.handle('health', new Request(`${ORIGIN}/api/health`), miEnv())).json();
+  assert.equal(health.live, 'configured');
+  assert.equal(health.searchAuth, 'managed_identity');
+  assert.equal((await (await app.handle('health', new Request(`${ORIGIN}/api/health`), env())).json()).searchAuth, 'query_key');
+  assert.equal(identityCalls.length, 0, 'health reports configuration without requesting a token');
+  const texts = [];
+  for (let i = 0; i < 2; i += 1) {
+    const response = await app.handle('run', post('run', liveBody()), miEnv());
+    const result = await response.json();
+    assert.equal(result.executionStatus, 'success', JSON.stringify(result).slice(0, 300));
+    texts.push(JSON.stringify(result));
+  }
+  assert.equal(calls.length, 4);
+  for (const { url, init } of calls) {
+    assert.ok(url.startsWith(`${ENDPOINT}/indexes/zava-studio-products/docs/search?`));
+    assert.equal(init.headers.Authorization, `Bearer ${MI_TOKEN}`);
+    assert.equal(init.headers['api-key'], undefined);
+  }
+  assert.equal(identityCalls.length, 1, 'one token serves both arms and later comparisons');
+  const tokenUrl = new URL(identityCalls[0].url);
+  assert.equal(tokenUrl.searchParams.get('resource'), 'https://search.azure.com');
+  assert.equal(identityCalls[0].init.headers['X-IDENTITY-HEADER'], IDENTITY_ENV.IDENTITY_HEADER);
+  advance(56 * 60 * 1000);
+  await app.handle('run', post('run', liveBody()), miEnv());
+  assert.equal(identityCalls.length, 2, 'refreshed shortly before expiry');
+  for (const text of [...texts, JSON.stringify(logs)]) {
+    for (const secret of [MI_TOKEN, IDENTITY_ENV.IDENTITY_HEADER, '169.254.129.4']) assert.ok(!text.includes(secret), secret);
+  }
+});
+
+test('a managed identity failure fails the Live arms with a value-free error, without a Search call or a retry', async () => {
+  const { app, calls, identityCalls } = identityHarness(() => new Response('{"error":"identity-header-for-tests-0001"}', { status: 500 }));
+  const response = await app.handle('run', post('run', liveBody()), miEnv());
+  const result = await response.json();
+  assert.equal(result.executionStatus, 'error');
+  assert.equal(result.baseline.error.code, 'studio_search_auth_unavailable');
+  assert.equal(result.enhanced.error.code, 'studio_search_auth_unavailable');
+  assert.equal(calls.length, 0);
+  assert.ok(identityCalls.length >= 1 && identityCalls.length <= 2, 'at most one token request per arm');
+  assert.ok(!JSON.stringify(result).includes(IDENTITY_ENV.IDENTITY_HEADER));
+});
+
+test('industry graph search also uses the managed identity when the graph service has no query key', async () => {
+  const identityCalls = [];
+  const { app, calls } = graphHarness('energy', { fetchIdentity: async url => { identityCalls.push(url);
+    return Response.json({ access_token: MI_TOKEN, expires_on: String(Math.floor(Date.now() / 1000) + 3600) }); } });
+  const variables = miEnv({ AZURE_SEARCH_GRAPH_ENDPOINT: G_ENDPOINT });
+  const odessa = gData('energy').s08.find(preset => preset.statements.length === 4);
+  const result = await (await app.handle('run', post('run', gBody('energy', 'S08', odessa.question)), variables)).json();
+  assert.equal(result.executionStatus, 'success', JSON.stringify(result).slice(0, 400));
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every(call => call.url.startsWith(G_ENDPOINT) && call.init.headers.Authorization === `Bearer ${MI_TOKEN}` && call.init.headers['api-key'] === undefined));
+  assert.equal(identityCalls.length, 1);
+  assert.ok(!JSON.stringify(result).includes(MI_TOKEN));
+});
+
+test('the optional rate limit counts every /api/demo/ request per client, and is off on Vercel unless enabled', async () => {
+  const { app, logs } = harness();
+  const limited = env({ RATE_LIMIT_PER_MINUTE: '3' });
+  const send = (remoteAddress, headers = {}, trustForwarded = false, route = 'prepare') => app.handle(route, post(route, liveBody(), headers), limited, { remoteAddress, trustForwarded });
+  for (let i = 0; i < 35; i += 1) assert.equal((await app.handle('prepare', post('prepare', liveBody()), env())).status, 200, 'Vercel: no app-level limit by default');
+  assert.equal((await (await app.handle('health', new Request(`${ORIGIN}/api/health`), env())).json()).rateLimit, undefined);
+  for (let i = 0; i < 3; i += 1) assert.equal((await send('203.0.113.7')).status, 200);
+  const blocked = await send('203.0.113.7', { 'x-forwarded-for': '198.51.100.1' });
+  assert.equal(blocked.status, 429, 'a client-supplied X-Forwarded-For does not change the bucket on a local server');
+  const body = await blocked.json();
+  assert.equal(body.errorCode, 'rate_limited');
+  assert.ok(Number(blocked.headers.get('retry-after')) >= 1 && Number(blocked.headers.get('retry-after')) <= 60);
+  assert.equal(body.retryAfter, Number(blocked.headers.get('retry-after')));
+  assert.equal((await send('203.0.113.7', {}, false, 'run')).status, 429, 'run counts too');
+  assert.equal((await send('203.0.113.8')).status, 200, 'other clients are unaffected');
+  // Behind App Service the front end's X-Forwarded-For entry identifies the client.
+  for (let i = 0; i < 3; i += 1) assert.equal((await send('10.0.0.4', { 'x-forwarded-for': `spoof-${i}, 192.0.2.44:5000${i}` }, true)).status, 200);
+  assert.equal((await send('10.0.0.4', { 'x-forwarded-for': '192.0.2.44:6000' }, true)).status, 429);
+  const health = await (await app.handle('health', new Request(`${ORIGIN}/api/health`), env({ WEBSITE_SITE_NAME: 'studio' }))).json();
+  assert.deepEqual(health.rateLimit, { path: '/api/demo/', requestsPerMinute: 30, per: 'client IP' });
+  const text = JSON.stringify(logs);
+  for (const address of ['203.0.113.7', '192.0.2.44', '10.0.0.4']) assert.ok(!text.includes(address), 'client addresses are never logged');
 });

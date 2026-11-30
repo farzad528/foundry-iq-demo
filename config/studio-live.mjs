@@ -42,7 +42,7 @@ export function liveConfiguration(env, id, language = 'en') {
   if (!validDocumentLanguage(language)) return unavailable('Unsupported document language.');
   if (env.FOUNDRY_IQ_LIVE_ENABLED !== 'true') return unavailable('Live disabled by operator kill switch.');
   if (env.FOUNDRY_IQ_KILL_SWITCH === 'true') return unavailable('Live disabled by emergency kill switch.');
-  if (!searchOrigin(env.AZURE_SEARCH_ENDPOINT) || !env.AZURE_SEARCH_API_KEY) return unavailable('Canonical Search endpoint and server-side Search credentials required.');
+  if (!searchOrigin(env.AZURE_SEARCH_ENDPOINT) || !(env.AZURE_SEARCH_API_KEY || env.AZURE_SEARCH_AUTH === 'managed-identity')) return unavailable('Canonical Search endpoint and server-side Search credentials required.');
   let all;
   try { all = JSON.parse(env.STUDIO_LIVE_CONFIG || '{}'); } catch { return unavailable('Invalid server scenario allowlist.'); }
   if (!exact(all, ['datasetVersion', 'resourceVersion', 'scenarios', 'languages'])

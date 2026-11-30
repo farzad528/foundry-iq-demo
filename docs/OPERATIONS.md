@@ -8,6 +8,7 @@ How the app is built, run, tested, deployed and rolled back. The overview is in 
 - [Build and deploy](#build-and-deploy)
 - [Production deployment (Vercel)](#production-deployment-vercel): environment variables, scope, limits, Azure changes and rollback
 - [Industry demos](#industry-demos-behind-build-configuration)
+- [Azure App Service](#azure-app-service): keyless hosting on the corporate network, run in parallel with Vercel until cutover
 - [Revoke or rotate keys](#revoke-or-rotate-keys)
 - [Validation checklist](#validation-checklist)
 
@@ -20,13 +21,16 @@ Browser ── static UI (dist/vercel/public) ──► /api/* Vercel Functions 
                                                     └─► Foundry IQ (Azure AI Search)
 ```
 
+On [Azure App Service](#azure-app-service), `scripts/serve.mjs` serves the same `dist/vercel` build (static UI and the
+same handler) from one origin, and Live sends the same calls with a managed identity token instead of a query key.
+
 | Path | Purpose |
 | --- | --- |
 | `page.html`, `about.html`, `404.html`, `assets/` | Static UI: comparison page, About, 404, styles, logo and favicons |
 | `lib/` | Server modules: API handler, Search adapter, Zava, graph and industry comparisons, redaction |
 | `config/` | Public catalogs: scenarios, presets, notes, languages, graph and industry allowlists, recorded Sample |
 | `samples/` | Fictional Zava documents served for citations, S10 PDFs and S11 images |
-| `scripts/` | Build, local server, artifact validation and test suites |
+| `scripts/` | Build, local and App Service server, App Service deployment, artifact validation and test suites |
 | `docs/` | This guide and the README screenshot |
 
 The API has four routes: `GET /api/scenarios`, `GET /api/health` (also `/healthz`), `POST /api/demo/prepare` and
@@ -64,14 +68,14 @@ npm run dev        # npm run build, then npm start on http://localhost:3000
 - Without private inputs, `npm run build` creates the **public Sample-only app**: the recorded Zava Sample in five
   languages, Live unavailable (no index is attested) and no industries. It needs no Azure resources or keys.
 - `npm start` serves an existing `dist/vercel` on `127.0.0.1:$PORT` (default 3000) the way Vercel does: static files
-  with the `vercel.json` headers, and the four API routes. Restart after rebuilding.
+  with the `vercel.json` headers, and the four API routes. Restart after rebuilding. `HOST` changes the bind address.
 - `npm run build` and `npm start` read `.env.local` if it exists (ignored by Git; see `.env.example`). A private
   build needs the `STUDIO_PRIVATE_*` paths below; Live locally also needs the Live variables.
 
 ## Tests and CI
 
 ```bash
-npm test                         # unit suites: Vercel runtime, Zava comparisons, languages, README
+npm test                         # unit suites: Vercel runtime, Zava comparisons, languages, README, App Service hosting
 npm run build && npm run validate
 npx playwright install chromium
 npm run test:browser             # builds, then drives the local app in headless Chromium
@@ -131,9 +135,10 @@ variables per deployment. The packing script validates the inputs and refuses to
 The app runs on the owner's personal, non-commercial Vercel Hobby project at
 https://foundry-iq-demo-studio.vercel.app/. **Azure AI Search is its only runtime
 dependency**: `foundry-iq-demos` for every scenario, plus a dedicated graph service
-for industry S08/S09, both reached with query keys. There is no App Service, Blob
+for industry S08/S09, both reached with query keys. There is no Blob
 ledger, Key Vault, session secret or model key; model calls are made by the Search
-service's own identity through index vectorizers.
+service's own identity through index vectorizers. The [Azure App Service](#azure-app-service)
+host runs the same build without query keys.
 
 ```powershell
 $env:STUDIO_PRIVATE_BINDINGS = '<private>\studio-live-config.json'
@@ -450,6 +455,110 @@ and read-only queries for local verification. If an index is rebuilt (for
 example `foundry-iq-energy`), its ETag changes: re-attest, rebuild and
 re-record. The query key reads these public-domain indexes too.
 
+## Azure App Service
+
+An alternative host on Azure, run **in parallel with Vercel until cutover**: one Linux web app (Node 26) runs
+`scripts/serve.mjs`, which serves the same `dist/vercel` build (the static UI with the same CSP and headers, and the four
+API routes) from one origin. Live uses the web app's **system-assigned managed identity** instead of query keys, and an
+access restriction keeps the site on the corporate network. Deployment uses your own Microsoft Entra sign-in in the Azure
+CLI, so no service principal, publishing credential or secret is needed. Provisioning, role assignments, deployments,
+opening the site publicly and cleanup each need the owner's explicit approval.
+
+How the code supports it:
+
+- **Bind address.** `serve.mjs` listens on `HOST` and `PORT`. App Service sets `PORT`; `HOST` defaults to `0.0.0.0`
+  there (detected through `WEBSITE_SITE_NAME`) and to `127.0.0.1` everywhere else.
+- **Front end.** App Service ends TLS at its front end. Behind it (`TRUST_PROXY`, `true` by default on App Service),
+  `X-Forwarded-Proto` keeps same-origin checks and HSTS correct, and the rightmost `X-Forwarded-For` entry (the one the
+  front end appends) identifies the client. Elsewhere these headers are ignored, so a client cannot choose them.
+- **Keyless Search.** When `AZURE_SEARCH_QUERY_KEY` (or `AZURE_SEARCH_GRAPH_QUERY_KEY` for the graph service) is unset
+  and App Service provides `IDENTITY_ENDPOINT` and `IDENTITY_HEADER`, the server gets a Microsoft Entra token for
+  `https://search.azure.com` from that local endpoint and sends `Authorization: Bearer`. The Search-only fetch guard
+  attaches the token to allowed `docs/search` and `docs/search.graph` calls only. The token is cached in memory until
+  5 minutes before it expires and shared by concurrent requests; it is never logged or returned. A token request has a
+  5-second timeout, counts toward the per-call timeout and is not retried. A failure shows on the affected arms as
+  `studio_search_auth_unavailable`, and Sample results are never substituted. A key, when set, takes precedence; an
+  invalid key fails closed rather than falling back to the identity.
+- **Rate limit.** In place of the Vercel Firewall rule, the app limits every `/api/demo/` request (prepare and run) to
+  `RATE_LIMIT_PER_MINUTE` per client IP (IPv6 per /64) in fixed one-minute windows, with `429` and `Retry-After`. It is on
+  by default on App Service (30 per minute) and off elsewhere unless the variable is set, so Vercel is unchanged.
+  Counters are per instance and reset on restart. Client addresses are never logged.
+- **Health.** `/api/health` reports `live: configured` with `searchAuth: managed_identity` (or `query_key`) and the
+  `rateLimit` in effect. It never requests a token, so configuration is checked by the Live canary.
+
+**App settings.** No value is a secret; the private build inputs are compiled into the package, not stored as settings.
+
+| App setting | Value |
+| --- | --- |
+| `LIVE_ENABLED` | `true` enables Live. Changing an app setting restarts the app, so this kill switch applies without a redeploy. |
+| `AZURE_SEARCH_ENDPOINT` | `https://foundry-iq-demos.search.windows.net` |
+| `AZURE_SEARCH_GRAPH_ENDPOINT` | `https://fiq-industry-a30bcd4f-search.search.windows.net` (industry S08/S09) |
+| `AZURE_SEARCH_QUERY_KEY`, `AZURE_SEARCH_GRAPH_QUERY_KEY` | **Not set.** The managed identity replaces them. |
+| `HOST` | `0.0.0.0` (also the App Service default). Don't set `PORT`; App Service sets it. |
+| `RATE_LIMIT_PER_MINUTE` | `30` (the App Service default; `0` turns it off). On the corporate network many people share a few egress addresses, so raise it if a crowded session hits the limit. |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false`: the package is prebuilt and has no dependencies to install. |
+| `LIVE_DISABLED_SCENARIOS`, `LIVE_DISABLED_INDUSTRIES` | Optional, as on Vercel. |
+| `TRUST_PROXY` | Not set (`true` on App Service). |
+| `IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, `WEBSITE_SITE_NAME` | Set by the platform. Don't set them. |
+
+**One-time setup (owner-approved).** Replace the placeholders. Use a Linux plan you may use (or create a B1 plan, about
+$13 per month) and your team's Service Tree ID. Run it on the corporate network.
+
+```powershell
+$rg = '<resource group>'; $plan = '<Linux App Service plan>'; $app = '<web app name>'
+# Skip when reusing an existing Linux plan.
+az appservice plan create -g $rg -n $plan --is-linux --sku B1 --tags ServiceTree_ServiceId=<service tree ID>
+az webapp create -g $rg -p $plan -n $app --runtime "NODE:26" --assign-identity '[system]' --https-only true `
+  --basic-auth Disabled --tags ServiceTree_ServiceId=<service tree ID> application=foundry-iq-demo-studio
+az webapp config set -g $rg -n $app --startup-file "node scripts/serve.mjs" --always-on true --min-tls-version 1.2 `
+  --ftps-state Disabled --http20-enabled true --generic-configurations healthCheckPath=/api/health
+az webapp config appsettings set -g $rg -n $app --settings LIVE_ENABLED=true HOST=0.0.0.0 RATE_LIMIT_PER_MINUTE=30 `
+  SCM_DO_BUILD_DURING_DEPLOYMENT=false AZURE_SEARCH_ENDPOINT=https://foundry-iq-demos.search.windows.net `
+  AZURE_SEARCH_GRAPH_ENDPOINT=https://fiq-industry-a30bcd4f-search.search.windows.net
+# Corporate network only: allow the CorpNetPublic service tag, deny everything else (deployments use the same rules).
+az webapp config access-restriction add -g $rg -n $app --rule-name corpnet --action Allow --service-tag CorpNetPublic --priority 100
+az webapp config access-restriction set -g $rg -n $app --default-action Deny --use-same-restrictions-for-scm-site true
+```
+
+Then let the identity read the Search indexes. **Search Index Data Reader** is read-only data access, the same reach as a
+query key (every index on the service); both services already accept Microsoft Entra tokens (`aadOrApiKey`). Role
+assignments can take several minutes to apply; until then Live arms fail with `studio_upstream_auth`.
+
+```powershell
+$principal = az webapp identity show -g $rg -n $app --query principalId -o tsv
+foreach ($search in @(@{ name = 'foundry-iq-demos'; rg = '<search resource group>' }, @{ name = 'fiq-industry-a30bcd4f-search'; rg = '<graph search resource group>' })) {
+  $scope = az search service show -g $search.rg -n $search.name --subscription <search subscription> --query id -o tsv
+  az role assignment create --assignee-object-id $principal --assignee-principal-type ServicePrincipal `
+    --role 'Search Index Data Reader' --scope $scope
+}
+```
+
+**Deploy (owner-approved).** Sign in with your own account (`az login`) on the corporate network, then:
+
+```powershell
+node scripts/deploy-appservice.mjs --resource-group $rg --name $app --subscription <subscription>
+```
+
+The script builds with the private inputs, runs `npm run validate`, packages `package.json`, `scripts/serve.mjs` and
+the runtime files from `dist/vercel` as a ZIP, and runs `az webapp deploy --type zip --clean true --restart true`. It
+refuses to deploy the public Sample-only build unless you pass `--sample-only`. The private inputs come from the
+`STUDIO_PRIVATE_*` paths in `.env.local` or from the packed bundle: pass `--bundle-file <file>` with the value from
+`node scripts/vercel-build.mjs --pack`, or set `STUDIO_PRIVATE_BUNDLE` in your shell. `STUDIO_PRIVATE_BUNDLE` is a build
+input, so it is **not** an App Service app setting. The package holds the private server bundle, so `--package <zip>`
+writes only outside the repository (or under `dist/`). `--skip-build` deploys the current `dist/vercel`.
+
+After deploying, check `https://<default host name>/api/health` (`live: configured`, `searchAuth: managed_identity`,
+`industryGraph: configured`, `rateLimit`), then run the [validation checklist](#validation-checklist).
+
+**Roll back** by deploying the previous commit with the same script, or a package you kept from `--package` with
+`az webapp deploy`. Pause Live with `az webapp config appsettings set -g $rg -n $app --settings LIVE_ENABLED=false`, or
+stop the site with `az webapp stop`. Revoke Search access by deleting the two role assignments.
+
+**Cutover.** Keep Vercel running until the App Service passes the checklist, then switch the share link. Afterwards,
+delete the Vercel query keys (see below). Opening the site publicly means removing the `corpnet` rule and setting the
+default action to `Allow`; the app's rate limit then stands in for the Vercel Firewall rule (per instance, so it is
+best effort).
+
 ## Revoke or rotate keys
 
 1. Stop the key immediately: in the Azure portal, go to Search service
@@ -464,13 +573,17 @@ re-record. The query key reads these public-domain indexes too.
    Delete any query key that is no longer in use.
 4. The industry graph key (`AZURE_SEARCH_GRAPH_QUERY_KEY`) works the same way on
    the graph service; without it, only industry S08/S09 stop (not configured).
+5. The App Service uses no keys. Revoke its access by deleting its Search Index
+   Data Reader role assignments, or pause it with `LIVE_ENABLED=false` (see
+   [Azure App Service](#azure-app-service)).
 
 ## Validation checklist
 
 Before merging to `main` (which deploys) or promoting a staged deployment:
 
 - `npm test`, `npm run build`, `npm run validate` and `npm run test:browser` pass, and `git diff --check` is clean.
-- `/api/health` reports `live: configured` and `industryGraph: configured`; `/download` returns 404.
+- `/api/health` reports `live: configured` and `industryGraph: configured`; `/download` returns 404. On App Service it
+  also reports `searchAuth: managed_identity` and the `rateLimit`.
 - A paced Live canary (under 30 requests per minute per IP) passes for every curated industry preset, S08/S09 and the
   Zava scenarios in all five languages. Transient Search timeouts are retried once by hand, never by the app.
 - The UI suite passes with no serious or critical axe violations in light and dark themes and on mobile.
