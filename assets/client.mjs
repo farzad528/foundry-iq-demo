@@ -46,6 +46,7 @@ const node = (tag, text, className) => {
   return result;
 };
 const selectedScenario = () => scenarios.find(item => item.id === element('scenario').value);
+const defaultScenario = () => scenarios.find(item => item.id === 'S07' && (item.sample?.available || item.liveAvailable)) || scenarios[0];
 function setStatus(message, quiet = false) {
   element('status').textContent = message;
   element('status').classList.toggle('sr-only', quiet);
@@ -280,8 +281,9 @@ function facetSummary(facets) {
 
 function updateUrl() {
   const params = new URLSearchParams();
+  const scenario = selectedScenario();
   if (industry !== 'zava') params.set('industry', industry);
-  if (element('scenario').value && element('scenario').value !== scenarios[0]?.id) params.set('scenario', element('scenario').value);
+  if (scenario && scenario !== defaultScenario()) params.set('scenario', scenario.id);
   history.replaceState(history.state, '', `${location.pathname}${params.size ? `?${params}` : ''}${location.hash}`);
 }
 
@@ -873,12 +875,14 @@ element('query').parentElement.addEventListener('focusout', event => {
 });
 element('cancel').addEventListener('click', () => { invalidate(); setStatus('Comparison cancelled.'); });
 element('reset').addEventListener('click', () => {
-  invalidate();
-  clearFile();
+  const scenario = defaultScenario();
+  if (!scenario) return;
+  element('scenario').value = scenario.id;
+  scenarioChanged();
   element('query').value = '';
   element('settings').hidden = true;
   element('settings-toggle').setAttribute('aria-expanded', 'false');
-  setStatus('Search reset. Scenario and result count retained.');
+  setStatus(catalogLoad?.message || `Search reset to ${scenario.title}. Result count retained.`);
   element('query').focus();
   closeSuggestions();
 });
@@ -952,8 +956,7 @@ function renderIndustry() {
 
 // changed: false on first load, true after a language change, 'industry' after an industry change.
 // The switch is atomic: `industry`, the catalog, scenarios and examples change together when the catalog arrives.
-// Scenario or mode changes made meanwhile don't cancel it (they're applied to the new catalog); only a newer catalog
-// request supersedes it. If it fails, the selector returns to the industry still shown.
+// A mode selected while loading is preserved; only a newer catalog request supersedes the switch.
 async function loadScenarios(changed = false, target = industry) {
   catalogLoad?.controller.abort();
   const targetLabel = element('industry').selectedOptions?.[0]?.textContent || 'the selected industry';
@@ -978,15 +981,14 @@ async function loadScenarios(changed = false, target = industry) {
     const list = Array.isArray(next) ? next : next?.scenarios;
     if (!Array.isArray(list) || !list.length) throw new Error('The scenario catalog is unavailable.');
     if (catalogLoad !== load) return;
-    // Commit: the scenario chosen while loading (or the shared link's) is kept when the new industry has it.
-    const previous = pendingScenario || element('scenario').value;
+    const previous = changed === 'industry' ? null : pendingScenario || element('scenario').value;
     catalogLoad = undefined;
     industry = target;
     configuration = next;
     scenarios = list;
     renderIndustry();
     element('scenario').replaceChildren(...scenarios.map(item => Object.assign(node('option', item.title), { value: item.id })));
-    if (scenarios.some(item => item.id === previous)) element('scenario').value = previous;
+    element('scenario').value = (scenarios.find(item => item.id === previous) || defaultScenario()).id;
     pendingScenario = null;
     if (changed === 'industry') { if (!load.modeTouched) element('mode').value = configuration.defaultMode === 'sample' ? 'sample' : 'live'; }
     else if (requestLanguage() !== 'en' || configuration.defaultMode === 'live' && !changed) element('mode').value = 'live';

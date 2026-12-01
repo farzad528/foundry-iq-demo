@@ -249,8 +249,13 @@ message that never includes the value. Sample results are never substituted.
   - **Help**: Azure AI Search documentation.
   - **About**: the `/about` wiki page.
 
-The search card has an example picker. Press `/` to focus it. Evidence count,
-execution mode and boost settings are under **Advanced options**.
+The demo opens on **Agentic search (S07)** unless a shared link names another available scenario.
+Reset clears the query and returns to the default scenario without changing the evidence count;
+switching industries opens that industry's default scenario and first example. All current datasets
+and document languages include S07. If the catalog offers neither Live nor Sample for S07, the
+default is its first scenario. Loading, switching or choosing an example never runs a search.
+Press `/` to focus the example picker. Evidence count, execution mode and boost settings are under
+**Advanced options**.
 
 **How it works.** The server sends only `POST /indexes/{attested index}/docs/search`
 and, for S08, `POST /indexes('{attested graph index}')/docs/search.graph`, with
