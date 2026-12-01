@@ -483,3 +483,153 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     server.close();
   }
 });
+
+test('graph explorers keep the full returned data, trap focus and support mouse and touch', { timeout: 60000 }, async () => {
+  const server = await createLocalServer({ env: {} });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+  const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, hasTouch: true });
+  const errors = [];
+  let runs = 0;
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/demo/run') runs++; });
+  const open = async (id, type) => {
+    await page.goto(`${origin}/?scenario=${id}`);
+    await page.waitForFunction(expected => document.querySelector('#scenario').value === expected, id);
+    const response = page.waitForResponse('**/api/demo/run');
+    await page.locator('#search').click();
+    const result = await (await response).json();
+    const opener = page.getByRole('button', { name: `Enlarge ${type.toLowerCase()}` }).first();
+    await opener.click();
+    const dialog = page.getByRole('dialog', { name: type });
+    await dialog.waitFor();
+    return { result, opener, dialog };
+  };
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
+  try {
+    const { result, opener, dialog } = await open('S08', 'Entity graph');
+    const close = dialog.getByRole('button', { name: 'Close' });
+    const svg = dialog.locator('svg');
+    assert.ok(await focused(close));
+    assert.match(await dialog.locator('.eyebrow').textContent(), /AFTER.*Recorded Sample/);
+    assert.match(await dialog.locator('.kg-caption').textContent(), /Drawn from the 2 rows Foundry IQ returned/);
+    const statement = result.enhanced.graph.statements[0];
+    const returnedEdges = new Set(statement.rows.flatMap(row => statement.hops.map(hop =>
+      JSON.stringify([hop.from, row.values[hop.from], hop.relation, hop.to, row.values[hop.to]]))));
+    assert.equal(await dialog.locator('.kg-edges [data-edge]').count(), returnedEdges.size);
+    const returnedNames = new Set(statement.rows.flatMap(row => Object.values(row.values)));
+    assert.deepEqual(new Set(await dialog.locator('.kg-names [data-label-for]').allTextContents()), returnedNames);
+    assert.equal(await page.locator('.kg-svg [id]').evaluateAll(items => new Set(items.map(item => item.id)).size === items.length), true);
+
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(dialog.locator('[data-node][tabindex="0"]')));
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(close), 'focus wraps in both directions');
+    const fit = await svg.getAttribute('viewBox');
+    await dialog.getByRole('button', { name: 'Zoom in' }).click();
+    const zoom = await svg.getAttribute('viewBox');
+    assert.ok(Number(zoom.split(' ')[2]) < Number(fit.split(' ')[2]));
+    const stage = await dialog.locator('.kg-stage').boundingBox();
+    await page.mouse.move(stage.x + stage.width * .55, stage.y + stage.height * .45);
+    await page.mouse.down();
+    await page.mouse.move(stage.x + stage.width * .62, stage.y + stage.height * .52, { steps: 4 });
+    await page.mouse.up();
+    assert.notEqual(await svg.getAttribute('viewBox'), zoom, 'dragging pans');
+    const panned = await svg.getAttribute('viewBox');
+    await page.mouse.wheel(0, -180);
+    await page.waitForFunction(previous => document.querySelector('.graph-explorer svg').getAttribute('viewBox') !== previous, panned);
+    assert.ok(Number((await svg.getAttribute('viewBox')).split(' ')[2]) < Number(panned.split(' ')[2]));
+    await dialog.getByRole('button', { name: 'Fit to screen' }).click();
+    assert.equal(await svg.getAttribute('viewBox'), fit);
+
+    const current = dialog.locator('[data-node][tabindex="0"]');
+    await current.focus();
+    const first = await current.getAttribute('data-node');
+    await page.keyboard.press('ArrowRight');
+    assert.notEqual(await current.getAttribute('data-node'), first);
+    await page.keyboard.press('Enter');
+    assert.equal(await current.getAttribute('aria-pressed'), 'true');
+    assert.ok(await dialog.locator('.kg-inspector a').count());
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await focused(opener), 'Escape closes even when a node is pinned');
+
+    await opener.click();
+    await close.click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await focused(opener));
+    await opener.click();
+    await page.mouse.click(3, 3);
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await focused(opener));
+
+    await opener.click();
+    await current.focus();
+    await page.keyboard.press('Enter');
+    const citation = dialog.locator('.kg-inspector a[href^="#enhanced-evidence-"]').first();
+    const href = await citation.getAttribute('href');
+    await citation.click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await focused(page.locator(href)), 'in-page citations close the explorer and focus the real passage');
+    assert.equal(runs, 1, 'exploring does not run a query');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    const topic = await open('S09', 'Topic graph');
+    const map = topic.dialog;
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+    assert.match(await map.locator('.kg-caption').textContent(), /Bubble area is each theme’s share of passages/);
+    assert.equal(await map.locator('.kg-svg').evaluate(el => getComputedStyle(el).animationName), 'none');
+    const themes = topic.result.enhanced.topics.hierarchy.flatMap(function titles(item) {
+      return [item.title, ...item.children.flatMap(titles)];
+    });
+    const labels = await map.locator('.tm-names [data-label-for]').evaluateAll(items => items.map(item =>
+      [...item.querySelectorAll('textPath, tspan:not(.tm-pct)')].map(part => part.textContent).join(' ')));
+    assert.deepEqual(labels, themes, 'every bubble shows the full returned title');
+    assert.equal(await map.locator('[data-node]').count(), themes.length);
+    const mobileStage = await map.locator('.kg-stage').boundingBox();
+    assert.ok(mobileStage.width < 390 && mobileStage.height > 300);
+    const topicSvg = map.locator('svg');
+    const mobileFit = await topicSvg.getAttribute('viewBox');
+    const cdp = await page.context().newCDPSession(page);
+    const x = mobileStage.x + mobileStage.width / 2, y = mobileStage.y + mobileStage.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x - 25, y, id: 1 }, { x: x + 25, y, id: 2 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 70, y, id: 1 }, { x: x + 70, y, id: 2 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.ok(Number((await topicSvg.getAttribute('viewBox')).split(' ')[2]) < Number(mobileFit.split(' ')[2]), 'pinching zooms');
+    await map.getByRole('button', { name: 'Fit to screen' }).tap();
+    assert.equal(await topicSvg.getAttribute('viewBox'), mobileFit);
+    await map.locator('[data-node][tabindex="0"]').focus();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    assert.match(await map.locator('.kg-inspector').textContent(), /% of passages/);
+    await map.getByRole('button', { name: 'Close' }).tap();
+    await map.waitFor({ state: 'detached' });
+    assert.ok(await focused(topic.opener));
+
+    // Industry captures can lack the full hierarchy; the same UI accepts a full response without changing the inline map.
+    const { entries } = JSON.parse(readFileSync(new URL('../config/studio-recorded.json', import.meta.url), 'utf8'));
+    const capture = Object.values(entries).find(entry => entry.industry === 'manufacturing' && entry.result.enhanced.topics?.moreRoots && !entry.result.enhanced.topics.focus);
+    const sample = { ...capture.result, mode: 'sample', recorded: topic.result.recorded };
+    const compact = sample.enhanced.topics.hierarchy;
+    let full = false;
+    const extra = { id: 'extra', title: 'Additional manufacturing topic with a deliberately long title', proportion: .04, children: [] };
+    await page.route('**/api/demo/run', route => route.fulfill({ json: full ? { ...sample, enhanced: { ...sample.enhanced,
+      topics: { ...sample.enhanced.topics, explorerHierarchy: [...compact, extra] } } } : sample }));
+    const older = await open('S09', 'Topic graph');
+    assert.match(await older.dialog.locator('.kg-caption').last().textContent(), /did not retain 8 additional root themes/);
+    await page.keyboard.press('Escape');
+    full = true;
+    const complete = await open('S09', 'Topic graph');
+    assert.equal(await complete.dialog.locator('[data-node]').count(), compact.length + 1);
+    assert.ok(await complete.dialog.locator('[data-node]').last().getAttribute('aria-label').then(label => label.includes(extra.title)));
+    assert.doesNotMatch(await complete.dialog.locator('.tm-names').textContent(), /…/);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});

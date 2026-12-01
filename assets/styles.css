@@ -268,6 +268,7 @@ a{color:var(--link);text-underline-offset:3px}
 .graph-details summary{font-weight:600;color:var(--ink-2)}
 /* AFTER-arm graph visuals (assets/graph-viz.mjs): the S08 entity graph and the S09 topic map */
 .kg{margin:8px 0 10px;font-size:12px}
+.kg-actions{display:flex;justify-content:flex-end;margin-bottom:6px}
 .kg-c0{--c:var(--kg-c0)}.kg-c1{--c:var(--kg-c1)}.kg-c2{--c:var(--kg-c2)}.kg-c3{--c:var(--kg-c3)}.kg-c4{--c:var(--kg-c4)}.kg-c5{--c:var(--kg-c5)}
 .kg-s-c0{stop-color:var(--kg-c0)}.kg-s-c1{stop-color:var(--kg-c1)}.kg-s-c2{stop-color:var(--kg-c2)}.kg-s-c3{stop-color:var(--kg-c3)}.kg-s-c4{stop-color:var(--kg-c4)}.kg-s-c5{stop-color:var(--kg-c5)}.kg-s-hi{stop-color:var(--kg-hi)}
 .kg-fill-c0{fill:var(--kg-c0)}.kg-fill-c1{fill:var(--kg-c1)}.kg-fill-c2{fill:var(--kg-c2)}.kg-fill-c3{fill:var(--kg-c3)}.kg-fill-c4{fill:var(--kg-c4)}.kg-fill-c5{fill:var(--kg-c5)}
@@ -450,6 +451,23 @@ dialog::backdrop{background:#0b0d1080}
 .sheet-head h2{font-size:19px;margin:2px 0 0;overflow-wrap:anywhere}
 .eyebrow{margin:0;font-size:11px;font-weight:600;letter-spacing:1px;color:var(--muted);text-transform:uppercase}
 .sheet-body{overflow:auto;padding:6px 18px 24px;flex:1}
+.graph-explorer.modal{width:calc(100vw - 24px);height:calc(100dvh - 24px);max-height:none;overflow:hidden}
+body:has(.graph-explorer[open]){overflow:hidden}
+.kg-explorer-body{overflow:auto;overscroll-behavior:contain;padding:10px 18px 14px}
+.kg-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.kg-toolbar .meta{margin:0}
+.graph-explorer .kg-stage{height:max(210px,calc(100dvh - 295px));touch-action:none;user-select:none;cursor:grab}
+.graph-explorer .kg-stage.is-panning,.graph-explorer .kg-stage.is-panning *{cursor:grabbing}
+.graph-explorer .kg-svg{position:absolute;inset:0;width:100%;height:100%}
+.graph-explorer .kg-jump-text,.graph-explorer .kg-tip-name{white-space:normal;overflow-wrap:anywhere}
+.graph-explorer .kg-tip{flex-wrap:wrap;border-radius:12px}
+.graph-explorer .kg-inspector:not(.is-empty){max-height:12rem}
+.kg-unplotted{margin-top:8px;color:var(--ink-2)}
+@media(max-width:700px){
+  .graph-explorer.modal{width:calc(100vw - 12px);height:calc(100dvh - 12px);border-radius:12px}
+  .kg-explorer-body{padding-inline:10px}
+  .kg-toolbar button,.graph-explorer .sheet-head button{min-height:44px}
+}
 .sheet-section{padding:12px 0;border-bottom:1px solid var(--line-soft)}
 .sheet-section:last-child{border-bottom:0}
 .sheet-section h3{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:0 0 8px}
