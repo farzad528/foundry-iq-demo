@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createVercelApp } from '../lib/vercel-app.mjs';
 import { comparisonEvidenceDigest, evidenceHighlightProblems, evidenceNoteProblems, reviewedEvidenceNote } from '../lib/evidence-note.mjs';
 import { liveStatus, searchOnlyFetch, attemptBudget, attestedMetadata, disabledScenarios, disabledIndustries, graphServiceStatus, LIVE_SCENARIOS } from '../lib/search-adapter.mjs';
-import { transformBindings, reduceAttestations, industryBindingsFrom, checkIndustryCatalog, aboutWithDataSources, industryRecordingProblems, pageWithIndustries, industryGraphFrom, industryGraphPresetProblems, API_ROUTES, apiEntry, rootApiEntry, rootVercelConfig, vercelConfig } from './build-vercel.mjs';
+import { transformBindings, reduceAttestations, industryBindingsFrom, checkIndustryCatalog, aboutWithDataSources, industryRecordingProblems, pageWithIndustries, industryGraphFrom, industryGraphPresetProblems, API_ROUTES, apiEntry, rootApiEntry, rootVercelConfig, vercelConfig, VERCEL_PRODUCTION_HOST, AZURE_APP_ORIGIN } from './build-vercel.mjs';
 import { packPrivateBundle, unpackPrivateBundle, buildEnvironment, buildStamp, MAX_BUNDLE_CHARS } from './vercel-build.mjs';
 import { industryCatalog, industryById, filterFields, isFacet, BASE_FILTER } from '../lib/industry.mjs';
 import { SEARCH_API_VERSION, AGENTIC_SEARCH_API_VERSION } from '../config/studio-live.mjs';
@@ -1634,6 +1634,29 @@ test('Git builds use the same headers, routes and Functions as manual deployment
   assert.equal(scripts['build:vercel'], 'node scripts/vercel-build.mjs');
   // @vercel/node reruns a script named vercel-build or now-build once per Function; the build command must not use those names.
   assert.equal(scripts['vercel-build'] ?? scripts['now-build'], undefined);
+});
+
+test('only the Vercel production domain redirects, permanently, to the same path on Azure App Service', () => {
+  const { redirects } = rootVercelConfig();
+  // Vercel applies the first matching redirect; ":path*" captures the rest of the path and the query string passes through.
+  const resolve = (host, path) => {
+    for (const rule of redirects) {
+      if (rule.has && !rule.has.every(condition => condition.type === 'host' && condition.value === host)) continue;
+      const match = rule.source === '/:path*' ? /^\/(.*)$/.exec(path) : path === rule.source ? [] : null;
+      if (match) return { status: rule.permanent ? 308 : 307, location: rule.destination.replace('/:path*', `/${match[1] ?? ''}`) };
+    }
+    return null;
+  };
+  assert.equal(AZURE_APP_ORIGIN, 'https://foundry-iq-demo-studio.azurewebsites.net');
+  for (const [path, location] of [['/', `${AZURE_APP_ORIGIN}/`], ['/about', `${AZURE_APP_ORIGIN}/about`],
+    ['/api/demo/run', `${AZURE_APP_ORIGIN}/api/demo/run`], ['/samples/zava-manual.pdf', `${AZURE_APP_ORIGIN}/samples/zava-manual.pdf`]]) {
+    assert.deepEqual(resolve(VERCEL_PRODUCTION_HOST, path), { status: 308, location }, path);
+  }
+  assert.deepEqual(resolve(VERCEL_PRODUCTION_HOST, '/agents'), { status: 308, location: '/' }, 'retired paths still land on the demo first');
+  for (const host of ['foundry-iq-demo-studio-git-branch-farzad528.vercel.app', 'foundry-iq-demo-studio-abc123.vercel.app', 'localhost:3000']) {
+    assert.equal(resolve(host, '/about'), null, `${host} keeps serving the build`);
+  }
+  assert.equal(redirects.at(-1).source, '/:path*', 'the catch-all redirect comes last');
 });
 
 test('the private build bundle round-trips, stays under the Vercel limit and is validated before use', () => {

@@ -330,6 +330,10 @@ export function rootApiEntry({ file, route, verb }) {
 }
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+// The Vercel production domain is retired in favor of Azure App Service. Only this host redirects, so preview and
+// deployment URLs still serve the build.
+export const VERCEL_PRODUCTION_HOST = 'foundry-iq-demo-studio.vercel.app';
+export const AZURE_APP_ORIGIN = 'https://foundry-iq-demo-studio.azurewebsites.net';
 
 /** vercel.json: security headers, routes and Function limits shared by manual and Git deployments. */
 export function vercelConfig({ outputDirectory, serverFiles, git = false }) {
@@ -338,7 +342,10 @@ export function vercelConfig({ outputDirectory, serverFiles, git = false }) {
     framework: null, outputDirectory, cleanUrls: false,
     functions: { 'api/**/*.mjs': { maxDuration: 60, includeFiles: serverFiles } },
     rewrites: [{ source: '/healthz', destination: '/api/health' }, { source: '/about', destination: '/about.html' }],
-    redirects: ['/agents', '/knowledge', '/playground'].map(source => ({ source, destination: '/', permanent: true })),
+    // The first matching redirect wins: retired page paths still land on the demo, then every path on the production
+    // domain moves to Azure with a 308 (Vercel passes the query string through).
+    redirects: [...['/agents', '/knowledge', '/playground'].map(source => ({ source, destination: '/', permanent: true })),
+      { source: '/:path*', has: [{ type: 'host', value: VERCEL_PRODUCTION_HOST }], destination: `${AZURE_APP_ORIGIN}/:path*`, permanent: true }],
     headers: [{ source: '/(.*)', headers: [
       { key: 'X-Content-Type-Options', value: 'nosniff' }, { key: 'Referrer-Policy', value: 'no-referrer' },
       { key: 'X-Frame-Options', value: 'DENY' }, { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
