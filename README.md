@@ -41,9 +41,9 @@ Multimodal retrieval is available on the Zava demo store only. In French, Spanis
 
 ## Getting started
 
-1. Select a dataset and retrieval scenario.
+1. Start with **Agentic search** in the Zava demo store, or choose another dataset or scenario.
 2. Choose a sample query or enter your own.
-3. Compare results side by side.
+3. Select **Search** to compare results side by side. Nothing runs automatically on page load.
 4. Explore retrieval quality, citations, and performance.
 
 No setup required for the hosted experience. To run it locally, see [docs/OPERATIONS.md](docs/OPERATIONS.md).

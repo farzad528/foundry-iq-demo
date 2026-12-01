@@ -1,6 +1,8 @@
-// Serves dist/vercel locally the way Vercel does: static files from public/ with the vercel.json headers, and the four
-// API routes through the built server bundle. Binds 127.0.0.1 only. Usage: node scripts/serve.mjs (PORT defaults to 3000).
+// Serves dist/vercel the way Vercel does: static files from public/ with the vercel.json headers, and the four API routes
+// through the built server bundle. Used for local development and as the Azure App Service web server.
+// Usage: node scripts/serve.mjs. PORT defaults to 3000; HOST defaults to 127.0.0.1, or 0.0.0.0 on App Service.
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,8 +14,30 @@ const TYPES = Object.freeze({ '.html': 'text/html; charset=utf-8', '.mjs': 'text
 // The app enforces its own 64 KiB request limit; this only stops an unbounded local upload.
 const MAX_BODY_BYTES = 1024 * 1024;
 
-/** Creates (but doesn't start) a local server for a built dist/vercel directory. */
-export async function createLocalServer({ dir = fileURLToPath(new URL('../dist/vercel', import.meta.url)), env = process.env } = {}) {
+/** Listen address. HOST wins; otherwise 127.0.0.1 locally, or 0.0.0.0 on App Service (WEBSITE_SITE_NAME), whose front end forwards to PORT. */
+export function listenAddress(env = process.env) {
+  const host = typeof env.HOST === 'string' && env.HOST.trim() ? env.HOST.trim() : env.WEBSITE_SITE_NAME ? '0.0.0.0' : '127.0.0.1';
+  if (!isIP(host) && host !== 'localhost') throw new Error('HOST must be an IP address such as 127.0.0.1 or 0.0.0.0.');
+  const port = env.PORT === undefined || String(env.PORT).trim() === '' ? 3000 : Number(env.PORT);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be an integer from 0 to 65535.');
+  return { host, port };
+}
+
+/**
+ * Whether X-Forwarded-* headers come from a trusted TLS-terminating front end: TRUST_PROXY=true|false, defaulting to true
+ * on App Service. Elsewhere they are ignored, so a client cannot choose its own scheme or rate-limit bucket.
+ */
+export function proxyTrusted(env = process.env) {
+  return env.TRUST_PROXY === undefined || env.TRUST_PROXY === '' ? Boolean(env.WEBSITE_SITE_NAME) : env.TRUST_PROXY === 'true';
+}
+
+const forwardedProto = value => {
+  const proto = String(value ?? '').split(',')[0].trim().toLowerCase();
+  return proto === 'https' ? 'https' : 'http';
+};
+
+/** Creates (but doesn't start) a server for a built dist/vercel directory. */
+export async function createLocalServer({ dir = fileURLToPath(new URL('../dist/vercel', import.meta.url)), env = process.env, trustProxy = proxyTrusted(env) } = {}) {
   const root = resolve(dir);
   if (!existsSync(join(root, 'server', 'app.mjs'))) throw new Error('dist/vercel is missing. Run npm run build first.');
   const { app } = await import(pathToFileURL(join(root, 'server', 'app.mjs')).href);
@@ -21,7 +45,8 @@ export async function createLocalServer({ dir = fileURLToPath(new URL('../dist/v
   const publicDir = join(root, 'public');
   return createServer(async (req, res) => {
     try {
-      const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+      // Behind App Service, TLS ends at the front end: the original scheme keeps same-origin checks and HSTS correct.
+      const url = new URL(req.url, `${trustProxy ? forwardedProto(req.headers['x-forwarded-proto']) : 'http'}://${req.headers.host || '127.0.0.1'}`);
       const route = ROUTES[url.pathname];
       if (route) {
         const chunks = [];
@@ -33,7 +58,7 @@ export async function createLocalServer({ dir = fileURLToPath(new URL('../dist/v
         }
         const request = new Request(url, { method: req.method, headers: req.headers,
           ...(['GET', 'HEAD'].includes(req.method) ? {} : { body: Buffer.concat(chunks) }) });
-        const response = await app.handle(route, request, env);
+        const response = await app.handle(route, request, env, { remoteAddress: req.socket.remoteAddress, trustForwarded: trustProxy });
         res.writeHead(response.status, Object.fromEntries(response.headers));
         res.end(Buffer.from(await response.arrayBuffer()));
         return;
@@ -56,7 +81,8 @@ export async function createLocalServer({ dir = fileURLToPath(new URL('../dist/v
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT || 3000);
+  const { host, port } = listenAddress();
   const server = await createLocalServer();
-  server.listen(port, '127.0.0.1', () => process.stdout.write(`Foundry IQ Demo Studio on http://localhost:${port} (Ctrl+C to stop)\n`));
+  server.listen(port, host, () => process.stdout.write(host === '127.0.0.1' || host === 'localhost'
+    ? `Foundry IQ Demo Studio on http://localhost:${port} (Ctrl+C to stop)\n` : `Foundry IQ Demo Studio listening on ${host}:${port}\n`));
 }
