@@ -36,5 +36,11 @@ captures or operational evidence are distributed in this repository.
 
 `favicon.ico` (16/32/48 px), `favicon-32.png` and `apple-touch-icon.png` (180 px, white padding) were rendered on 2026-11-24 from the unchanged `foundry.svg` above, without editing its shapes, colors or aspect ratio. The deployed `/favicon.svg` is a byte-identical copy of `foundry.svg`. They remain subject to the same Microsoft artwork terms, not the MIT license.
 
+## README image
+
+`docs/images/readme-hero-agentic.png` is rendered by `scripts/render-readme-hero.mjs` from the recorded Zava Sample and
+reviewed highlights, with the system Segoe UI font. Its header shows the unchanged `foundry.svg` above, which keeps the
+same Microsoft artwork terms; the rest of the image is original synthetic content.
+
 Microsoft reserves rights in its product icons: [Azure icon guidelines and terms](https://learn.microsoft.com/azure/architecture/icons/).
 Review the applicable rights before reusing product artwork outside this descriptive demo.

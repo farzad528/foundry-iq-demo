@@ -29,7 +29,8 @@ two-space JavaScript style and explicit imports.
 - `config/studio-recorded.json`, `config/studio-notes.json`: recorded Live responses replayed as Sample, and the evidence
   assessments shown only when the comparison matches what was reviewed. `samples/`: fictional Zava citation documents.
 - `scripts/build-vercel.mjs` (build), `scripts/serve.mjs` (local server), `scripts/validate-artifact.mjs`, the
-  `scripts/*-tests.mjs` suites and `scripts/generate-studio.mjs` (Sample illustrations and test corpus).
+  `scripts/*-tests.mjs` suites, `scripts/generate-studio.mjs` (Sample illustrations and test corpus) and
+  `scripts/render-readme-hero.mjs` (README image from the recorded Sample).
 - `vercel.json`, `api/`, `scripts/vercel-build.mjs`: Vercel Git deployments of `main`. The root config and Function
   wrappers are generated from `scripts/build-vercel.mjs` (a test keeps them in sync); `npm run build:vercel` unpacks the
   private inputs from the Production Secret `STUDIO_PRIVATE_BUNDLE`.

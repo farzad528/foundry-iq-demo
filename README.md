@@ -4,7 +4,7 @@ Explore the power of knowledge retrieval with Microsoft Foundry IQ. Compare retr
 
 [**Launch the playground →**](https://foundry-iq-demo-studio.vercel.app)
 
-[![Agentic search on the Zava demo store: single-pass retrieval (BEFORE) beside single-index agentic retrieval (AFTER), which issued a follow-up sub-query and moved the defective goods process from #7 to #1](docs/images/foundry-iq-demo-studio.png)](https://foundry-iq-demo-studio.vercel.app)
+[![Foundry IQ agentic search on the synthetic Zava demo store, from a recorded Live run. Question: My drill's power brick croaked seven weeks in. Do I get my money back? BEFORE, single-pass hybrid retrieval: the top 3 are an unrelated water-damage case, a similar charging-failure case and the battery recall policy; the defective goods process that answers the question is buried at #7. AFTER, agentic retrieval with Microsoft Retriever 1, which issued one follow-up sub-query: the defective goods process is #1, up from #7 (contact support for assessment with receipt, serial number and battery lot; not an automatic refund), and the battery warranty rises from #8 to #3.](docs/images/readme-hero-agentic.png)](https://foundry-iq-demo-studio.vercel.app)
 
 ## What you can explore
 
