@@ -30,8 +30,8 @@ same handler) from one origin, and Live sends the same calls with a managed iden
 | `lib/` | Server modules: API handler, Search adapter, Zava, graph and industry comparisons, redaction |
 | `config/` | Public catalogs: scenarios, presets, notes, languages, graph and industry allowlists, recorded Sample |
 | `samples/` | Fictional Zava documents served for citations, S10 PDFs and S11 images |
-| `scripts/` | Build, local and App Service server, App Service deployment, artifact validation, test suites and the README image renderer |
-| `docs/` | This guide and the README images |
+| `scripts/` | Build, local and App Service server, App Service deployment, artifact validation, test suites and the README screenshot capture |
+| `docs/` | This guide and the README screenshots |
 
 The API has four routes: `GET /api/scenarios`, `GET /api/health` (also `/healthz`), `POST /api/demo/prepare` and
 `POST /api/demo/run`. Private bindings and attestations exist only inside the built server bundle.
@@ -87,12 +87,13 @@ npm run test:browser             # builds, then drives the local app in headless
 
 - `scripts/readme-tests.mjs` fails if the README's retrieval modes, datasets or languages drift from the app, or a
   link, anchor or image breaks.
-- `node scripts/render-readme-hero.mjs` re-renders the README images in headless Chromium from the recorded Sample and
-  reviewed highlights: `docs/images/readme-hero-agentic.png` (S07) and `docs/images/readme-hero-graph.png` (S08, drawn
-  with the Studio's entity graph model and layout). It fails if a snippet is reworded rather than shortened with an
-  ellipsis, a reviewed highlight or takeaway changes, or text is clipped or overlaps. `--variant ladder` renders the
-  alternate rank-movement layout of the S07 image. Re-run it and review the images after a new capture changes either
-  example.
+- `node scripts/capture-readme-screenshots.mjs --scenario S07|S08 [--mode live|sample] --out <file>` screenshots the
+  deployed app for `docs/images/readme-screenshot-agentic.png` (S07) and `docs/images/readme-screenshot-graph.png` (S08).
+  In headless Chromium it chooses the scenario, sets the execution mode, types the example question and selects Search,
+  like a visitor. It changes only the viewport, device pixel ratio and crop, never the page, and prints what it captured.
+  Live mode sends the question to Foundry IQ through the deployed app, like any visitor's search. Use a Live capture only
+  when its **What the model gets** note shows a reviewed label; otherwise capture the labeled Recorded Sample. It isn't
+  part of CI.
 - `npm run validate` checks the built artifact: layout, the CSP and security headers, public-output hygiene and a
   recorded Sample served through the local server.
 - CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, `npm run build` and `npm run validate` on every push and

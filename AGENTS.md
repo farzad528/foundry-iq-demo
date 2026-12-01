@@ -34,7 +34,7 @@ two-space JavaScript style and explicit imports.
   assessments shown only when the comparison matches what was reviewed. `samples/`: fictional Zava citation documents.
 - `scripts/build-vercel.mjs` (build), `scripts/serve.mjs` (local and App Service server), `scripts/validate-artifact.mjs`,
   the `scripts/*-tests.mjs` suites, `scripts/generate-studio.mjs` (Sample illustrations and test corpus) and
-  `scripts/render-readme-hero.mjs` (README images from the recorded Sample).
+  `scripts/capture-readme-screenshots.mjs` (README screenshots of the deployed app).
 - `scripts/deploy-appservice.mjs`: builds, validates, packages and zip-deploys to App Service with the operator's Azure CLI
   sign-in. One-time App Service setup and role assignments are documented in `docs/OPERATIONS.md`.
 - `vercel.json`, `api/`, `scripts/vercel-build.mjs`: Vercel Git deployments of `main`. The root config and Function
@@ -85,6 +85,7 @@ Code changes do not approve Azure or Vercel changes. Provisioning, RBAC, key cre
 deployments, promotions and cleanup each need explicit approval. Merging to `main` deploys to production through Vercel's
 Git integration, so the owner's merge is that approval. App Service deployments are manual (`scripts/deploy-appservice.mjs`)
 and need their own approval. CI is build and test only: no secrets, no Azure calls,
-no deployment. Never commit private bindings, attestations, `.env*` values, `.vercel/` link files, evidence or screenshots.
+no deployment. Never commit private bindings, attestations, `.env*` values, `.vercel/` link files, evidence or screenshots
+other than the README screenshots in `docs/images/`.
 Fixtures and recordings are not proof of another deployment's health. The product artwork keeps its own terms
 (`assets/PROVENANCE.md`); only the app code and synthetic content are MIT licensed.
