@@ -28,6 +28,7 @@ const percent = value => `${Math.round(value * 100)}%`;
 export const humanizeRole = role => String(role ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
 const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const textUnits = text => Array.from(text).reduce((sum, char) => sum + (char.codePointAt(0) > 255 ? 1.15 : 0.85), 0);
 
 /** Truncates text to an approximate pixel width (system UI font), with an ellipsis. */
 export function fitText(text, width, size = 12) {
@@ -98,7 +99,7 @@ function paintDefs(id, colors) {
 
 // Keyboard and pointer behaviour shared by both views: roving focus, hover and focus preview, click or Enter to pin.
 // Visible labels sit in their own aria-hidden layer and point at their item, so pointing at a label acts on its item.
-function interactive(svg, { nodes, order, move, onChange, state }) {
+function interactive(svg, { nodes, order, move, onChange, state, expanded }) {
   const nodeOf = target => {
     const element = target?.closest?.('[data-node],[data-label-for]');
     return element ? nodes.get(element.dataset.node ?? element.dataset.labelFor) ?? null : null;
@@ -119,7 +120,7 @@ function interactive(svg, { nodes, order, move, onChange, state }) {
       event.preventDefault();
       state.pinned = state.pinned === item ? null : item;
       onChange();
-    } else if (event.key === 'Escape') {
+    } else if (event.key === 'Escape' && !expanded) {
       if (state.pinned) { event.preventDefault(); state.pinned = null; onChange(); }
     } else {
       const next = move(item, event.key);
@@ -127,7 +128,7 @@ function interactive(svg, { nodes, order, move, onChange, state }) {
       event.preventDefault();
       state.current = next;
       onChange();
-      svg.querySelector(`[data-node="${next.id}"]`)?.focus();
+      svg.querySelector(`[data-node="${CSS.escape(next.id)}"]`)?.focus();
     }
   });
   // Roving tab stop: only the current item is in the tab order.
@@ -205,11 +206,114 @@ function inspectorHead(roleText, color, pinned, onUnpin) {
   return head;
 }
 
+export function fitGraphView(bounds, viewport) {
+  const scale = Math.max(bounds.width / viewport.width, bounds.height / viewport.height);
+  const width = viewport.width * scale, height = viewport.height * scale;
+  return { x: bounds.x + (bounds.width - width) / 2, y: bounds.y + (bounds.height - height) / 2, width, height };
+}
+
+/** Points are fractions of the viewport, so a drag or pinch keeps the grabbed point under the pointer. */
+export function moveGraphView(view, fit, from, to, factor = 1) {
+  const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+  const width = clamp(view.width / factor, fit.width / 48, fit.width);
+  const height = width * fit.height / fit.width;
+  return {
+    x: clamp(view.x + view.width * from.x - width * to.x, fit.x, fit.x + fit.width - width),
+    y: clamp(view.y + view.height * from.y - height * to.y, fit.y, fit.y + fit.height - height),
+    width, height,
+  };
+}
+
+export function attachGraphViewport(root, { zoomIn, zoomOut, fitButton }) {
+  const stage = root.querySelector('.kg-stage');
+  const svg = stage.querySelector('svg');
+  const { x, y, width, height } = svg.viewBox.baseVal;
+  const bounds = { x, y, width, height };
+  let fit, view;
+  let dragged = false;
+  const pointers = new Map();
+  const center = { x: .5, y: .5 };
+  const show = next => {
+    view = next;
+    svg.setAttribute('viewBox', `${view.x} ${view.y} ${view.width} ${view.height}`);
+  };
+  const reset = () => {
+    if (!svg.clientWidth || !svg.clientHeight) return;
+    fit = fitGraphView(bounds, { width: svg.clientWidth, height: svg.clientHeight });
+    show(fit);
+  };
+  const move = (from, to, factor) => show(moveGraphView(view, fit, from, to, factor));
+  const point = ({ clientX, clientY }) => ({ x: clientX, y: clientY });
+  const fraction = ({ x, y }) => {
+    const box = svg.getBoundingClientRect();
+    return { x: (x - box.left) / box.width, y: (y - box.top) / box.height };
+  };
+  const gesture = () => {
+    const [a, b] = pointers.values();
+    return b ? { point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.hypot(a.x - b.x, a.y - b.y) }
+      : { point: a, distance: 0 };
+  };
+  zoomIn.addEventListener('click', () => move(center, center, 1.4));
+  zoomOut.addEventListener('click', () => move(center, center, 1 / 1.4));
+  fitButton.addEventListener('click', reset);
+  stage.addEventListener('wheel', event => {
+    if (!event.deltaY) return;
+    event.preventDefault();
+    const anchor = fraction(point(event));
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? svg.clientHeight : 1;
+    move(anchor, anchor, Math.exp(-Math.max(-180, Math.min(180, event.deltaY * unit)) * .004));
+  }, { passive: false });
+  stage.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || pointers.size >= 2) return;
+    if (!pointers.size) dragged = false;
+    pointers.set(event.pointerId, point(event));
+    if (pointers.size === 2) {
+      dragged = true;
+      pointers.forEach((_, id) => stage.setPointerCapture(id));
+    }
+  });
+  stage.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return;
+    const before = gesture();
+    const next = point(event);
+    if (!dragged && Math.hypot(before.point.x - next.x, before.point.y - next.y) < 5) return;
+    dragged = true;
+    if (!stage.hasPointerCapture(event.pointerId)) stage.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, next);
+    const after = gesture();
+    move(fraction(before.point), fraction(after.point), before.distance > 0 && after.distance > 0 ? after.distance / before.distance : 1);
+    stage.classList.add('is-panning');
+  });
+  const finish = event => {
+    pointers.delete(event.pointerId);
+    if (!pointers.size) stage.classList.remove('is-panning');
+  };
+  stage.addEventListener('pointerup', finish);
+  stage.addEventListener('pointercancel', finish);
+  stage.addEventListener('pointerleave', event => { if (!stage.hasPointerCapture(event.pointerId)) finish(event); });
+  stage.addEventListener('click', event => {
+    if (dragged && event.detail) event.stopPropagation();
+  }, true);
+  svg.addEventListener('focusin', event => {
+    // Keyboard navigation can reach a node outside a zoomed viewport. Bring it into view, without changing zoom.
+    if (pointers.size || !event.target.matches('[data-node]')) return;
+    const node = event.target.getBoundingClientRect();
+    const at = fraction({ x: (node.left + node.right) / 2, y: (node.top + node.bottom) / 2 });
+    if (at.x < .03 || at.x > .97 || at.y < .03 || at.y > .97) move(at, center);
+  });
+  reset();
+  const observer = new ResizeObserver(() => {
+    if (svg.clientWidth && svg.clientHeight && Math.abs(svg.clientWidth / svg.clientHeight - fit.width / fit.height) > .001) reset();
+  });
+  observer.observe(stage);
+  return () => observer.disconnect();
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // S08 entity graph
 
 /** The entity graph of one native graph statement: the union of its returned rows. Returns null without rows or a pattern. */
-export function entityGraphModel(statement) {
+export function entityGraphModel(statement, { expanded = false } = {}) {
   const hops = (Array.isArray(statement?.hops) ? statement.hops : []).filter(hop => typeof hop?.from === 'string' && typeof hop?.to === 'string' && hop.from !== hop.to);
   const rows = Array.isArray(statement?.rows) ? statement.rows : [];
   if (!hops.length || !rows.length) return null;
@@ -250,6 +354,8 @@ export function entityGraphModel(statement) {
     for (const hop of hops) {
       const from = row?.values?.[hop.from];
       const to = row?.values?.[hop.to];
+      if (expanded && present(from)) nodeFor(hop.from, from, index);
+      if (expanded && present(to)) nodeFor(hop.to, to, index);
       if (!present(from) || !present(to)) continue;
       const source = nodeFor(hop.from, from, index);
       const target = nodeFor(hop.to, to, index);
@@ -275,8 +381,8 @@ export function entityGraphModel(statement) {
 const COMPACT_AFTER = 12;
 
 /** Deterministic left-to-right layout for a given pixel width. Mutates the model's nodes with x, y and r. */
-export function layoutEntityGraph(model, width) {
-  const W = Math.max(280, Math.floor(width));
+export function layoutEntityGraph(model, width, { expanded = false, display = String } = {}) {
+  let W = Math.max(280, Math.floor(width));
   const roleIndex = node => model.roles.findIndex(item => item.role === node.role);
   const depths = [...new Set(model.nodes.map(node => node.depth))].sort((a, b) => a - b);
   const columns = depths.map(depth => model.nodes.filter(node => node.depth === depth)
@@ -298,16 +404,26 @@ export function layoutEntityGraph(model, width) {
       index(column);
     }
   }
-  const compact = column => column.length > COMPACT_AFTER;
+  const compact = column => !expanded && column.length > COMPACT_AFTER;
   const maxDegree = Math.max(1, ...model.nodes.map(node => node.edges.length));
-  const radius = (node, column) => (compact(column) ? 3.6 : 5 + 4.5 * Math.sqrt((node.edges.length - 1) / Math.max(1, maxDegree - 1)));
-  const gap = column => (compact(column) ? 13 : column.length > 7 ? 27 : 36);
+  const radius = (node, column) => (compact(column) ? 3.6 : 5 + 4.5 * Math.sqrt(Math.max(0, node.edges.length - 1) / Math.max(1, maxDegree - 1)));
+  const gap = column => (expanded ? 37 : compact(column) ? 13 : column.length > 7 ? 27 : 36);
   const top = 46;
   const left = 22;
   const last = columns.length - 1;
   // The last column keeps only the room its labels need (labels there extend to the right edge).
   const lastChars = last ? Math.max(...columns[last].map(node => node.value.length)) : 0;
-  const lastLabel = last ? Math.round(Math.min(200, W * 0.3, Math.max(64, lastChars * 6.7 + 24))) : 0;
+  let lastLabel = last ? Math.round(Math.min(200, W * 0.3, Math.max(64, lastChars * 6.7 + 24))) : 0;
+  if (expanded) {
+    const labelRooms = columns.map(column => Math.max(...column.map(node => textUnits(display(node.value)) * 11.5 + 34),
+      textUnits([...new Set(column.map(node => humanizeRole(node.role)))].join(' · ')) * 11 + 16));
+    const relRoom = Math.max(...model.edges.map(edge => textUnits(edge.relation) * 10.5 + 30));
+    // Same-column edges bow outward with the vertical distance between their endpoints.
+    const sameColumn = model.edges.some(edge => edge.source.depth === edge.target.depth);
+    const bowRoom = sameColumn ? 60 + (Math.max(...columns.map(column => column.length)) - 1) * 37 * 0.22 + relRoom / 2 : 0;
+    lastLabel = Math.max(80, labelRooms.at(-1), bowRoom);
+    W = Math.ceil(Math.max(W, left + 12 + lastLabel + last * Math.max(relRoom, bowRoom, 150, ...labelRooms.slice(0, -1))));
+  }
   const step = last ? (W - left - 12 - lastLabel) / last : 0;
   const xs = columns.map((_, i) => (last ? left + i * step : Math.round(W * 0.35)));
   const heights = columns.map(column => (column.length - 1) * gap(column));
@@ -378,8 +494,8 @@ function patternLegend(model) {
  * Renders the entity graph for one statement, or null when the statement has no rows or pattern.
  * display(value) gives the display form of an entity name; citations(ids) returns citation link elements.
  */
-export function renderEntityGraph(statement, { display = value => value, citations } = {}) {
-  const model = entityGraphModel(statement);
+export function renderEntityGraph(statement, { display = value => value, citations, expanded = false } = {}) {
+  const model = entityGraphModel(statement, { expanded });
   if (!model) return null;
   const id = `kg${++instances}`;
   const nodes = new Map(model.nodes.map(node => [node.id, node]));
@@ -391,7 +507,7 @@ export function renderEntityGraph(statement, { display = value => value, citatio
   root.append(patternLegend(model), stage, htmlEl('p', `Drawn from the ${plural(model.rowCount, 'row')} Foundry IQ returned: `
     + `${plural(model.nodes.length, 'entity', 'entities')} and ${plural(model.edges.length, 'relationship')}. An entity with the same name and role is drawn once.`, 'kg-caption'),
   status, inspector);
-  const state = { hover: null, focus: null, pinned: null, current: null, intro: true, layout: null, svg: null, order: [] };
+  const state = { hover: null, focus: null, pinned: null, current: null, intro: !expanded, layout: null, svg: null, order: [] };
 
   const show = value => String(display(value) ?? value);
   const roleName = node => capitalize(humanizeRole(node.role));
@@ -415,7 +531,7 @@ export function renderEntityGraph(statement, { display = value => value, citatio
     }));
     inspector.append(htmlEl('p', show(node.value), 'kg-name'), htmlEl('p', rowsText(node), 'kg-meta'));
     const list = htmlEl('ul', undefined, 'kg-relations');
-    for (const edge of node.edges.slice(0, 10)) {
+    for (const edge of expanded ? node.edges : node.edges.slice(0, 10)) {
       const outgoing = edge.source === node;
       const other = outgoing ? edge.target : edge.source;
       const item = htmlEl('li');
@@ -434,12 +550,12 @@ export function renderEntityGraph(statement, { display = value => value, citatio
       list.append(item);
     }
     inspector.append(list);
-    if (node.edges.length > 10) inspector.append(htmlEl('p', `+${node.edges.length - 10} more relationships in the graph and API log`, 'kg-meta'));
+    if (!expanded && node.edges.length > 10) inspector.append(htmlEl('p', `+${node.edges.length - 10} more relationships in the graph and API log`, 'kg-meta'));
     const ids = [...new Set(node.rows.flatMap(index => statement.rows[index]?.sources || []))];
     const cited = htmlEl('div', undefined, 'kg-cited');
     if (ids.length && typeof citations === 'function') {
-      cited.append(htmlEl('span', 'Cited by the rows that include it', 'kg-cited-label'), ...citations(ids.slice(0, 8)));
-      if (ids.length > 8) cited.append(htmlEl('span', `+${ids.length - 8} more`, 'kg-meta'));
+      cited.append(htmlEl('span', 'Cited by the rows that include it', 'kg-cited-label'), ...citations(expanded ? ids : ids.slice(0, 8)));
+      if (!expanded && ids.length > 8) cited.append(htmlEl('span', `+${ids.length - 8} more`, 'kg-meta'));
     } else cited.append(htmlEl('span', 'Citation unavailable: Foundry IQ returned no evidence for these rows. Nothing was substituted.', 'kg-cited-label'));
     inspector.append(cited);
   }
@@ -504,7 +620,7 @@ export function renderEntityGraph(statement, { display = value => value, citatio
   }
 
   function draw(width) {
-    const layout = layoutEntityGraph(model, width);
+    const layout = layoutEntityGraph(model, width, { expanded, display: show });
     layout.edgeById = new Map(layout.edges.map(item => [item.edge.id, item.edge]));
     state.layout = layout;
     state.order = layout.columns.flatMap(column => column.nodes);
@@ -523,7 +639,8 @@ export function renderEntityGraph(statement, { display = value => value, citatio
       const roles = column.roles.map(humanizeRole);
       const full = roles.join(' · ');
       // A column holding several roles that don't fit names the first and counts the rest; the pattern legend lists them all.
-      header.textContent = roles.length > 1 && fitText(full, width, 11) !== full ? fitText(`${roles[0]} +${roles.length - 1}`, width, 11) : fitText(full, width, 11);
+      header.textContent = expanded ? full : roles.length > 1 && fitText(full, width, 11) !== full
+        ? fitText(`${roles[0]} +${roles.length - 1}`, width, 11) : fitText(full, width, 11);
       guides.append(header);
     });
     const edges = svgEl('g', { 'aria-hidden': 'true' }, 'kg-edges');
@@ -538,7 +655,7 @@ export function renderEntityGraph(statement, { display = value => value, citatio
       path.style.setProperty('--kg-delay', `${Math.min(900, 120 + edge.source.depth * 110 + i * 6)}ms`);
       edges.append(path);
       const label = svgEl('text', { x: mid[0], y: mid[1] + 13, 'text-anchor': 'middle', 'data-edge': edge.id }, 'kg-rel');
-      label.textContent = fitText(edge.relation, layout.relWidth, 10.5);
+      label.textContent = expanded ? edge.relation : fitText(edge.relation, layout.relWidth, 10.5);
       // A label cut to a few letters says nothing; the pattern legend and the inspector name the relation.
       if (label.textContent.length >= Math.min(6, edge.relation.length)) labels.append(label);
     });
@@ -558,7 +675,7 @@ export function renderEntityGraph(statement, { display = value => value, citatio
       if (node.compact) pop.append(svgEl('circle', { r: 7 }, 'kg-hit'));
       group.append(pop);
       layer.append(group);
-      const text = fitText(show(node.value), column.labelWidth, 11.5);
+      const text = expanded ? show(node.value) : fitText(show(node.value), column.labelWidth, 11.5);
       if (text) {
         // Above its outgoing line (the relation label sits below it); centred on the node in the last column and for points.
         const above = c < layout.columns.length - 1 && !node.compact;
@@ -570,7 +687,7 @@ export function renderEntityGraph(statement, { display = value => value, citatio
       }
     }));
     svg.append(guides, edges, flows, labels, layer, names);
-    state.roving = interactive(svg, { nodes, order: state.order, move, onChange: update, state });
+    state.roving = interactive(svg, { nodes, order: state.order, move, onChange: update, state, expanded });
     const hadFocus = stage.contains(document.activeElement) ? document.activeElement.dataset?.node : null;
     stage.replaceChildren(svg, card);
     state.svg = svg;
@@ -584,7 +701,8 @@ export function renderEntityGraph(statement, { display = value => value, citatio
 
   renderInspector(null);
   keepFocusPreview(root, state, update);
-  watchWidth(stage, draw);
+  if (expanded) draw(900);
+  else watchWidth(stage, draw);
   return root;
 }
 
@@ -616,69 +734,91 @@ export function packCircles(radii, { gap = 0, squash = 1 } = {}) {
 }
 
 const validTopic = topic => topic && typeof topic.title === 'string' && topic.title.trim() && Number.isFinite(topic.proportion) && topic.proportion > 0;
+const topicItems = roots => roots.flatMap(root => root ? [root, ...topicItems(root.children || [])] : []);
 
-/** Topic map model: the returned root themes and their direct sub-themes, with coverage by these results. */
-export function topicMapModel(topics, coverage) {
+/** Topic map model: the compact inline hierarchy, or all returned levels in the explorer. */
+export function topicMapModel(topics, coverage, { expanded = false } = {}) {
   const covered = new Set(Array.isArray(coverage?.covered) ? coverage.covered : []);
-  const roots = (Array.isArray(topics?.hierarchy) ? topics.hierarchy : []).filter(validTopic).map((topic, index) => {
-    const root = { id: String(topic.id ?? `root-${index}`), title: topic.title, description: topic.description || '', proportion: topic.proportion,
-      color: index % PALETTE_SIZE, depth: 0, covered: covered.has(topic.id), parent: null, children: [] };
-    root.children = (Array.isArray(topic.children) ? topic.children : []).filter(validTopic).map((child, i) => ({
-      id: String(child.id ?? `${root.id}-${i}`), title: child.title, description: child.description || '', proportion: child.proportion, color: root.color,
-      depth: 1, covered: covered.has(child.id), parent: root, children: [], grandchildren: (child.children || []).filter(validTopic).length }));
-    return root;
+  const hierarchy = (expanded ? topics?.explorerHierarchy : null) ?? topics?.hierarchy ?? [];
+  const undrawn = [];
+  const build = (branch, parent = null, path = '') => branch.flatMap((topic, index) => {
+    if (!validTopic(topic)) {
+      if (expanded) for (const item of topicItems([topic])) undrawn.push(item);
+      return [];
+    }
+    // DOM IDs only need to be unique inside this view, not stable across layouts or derived from untrusted topic IDs.
+    const key = `${path}t${index}`;
+    const id = expanded ? key : String(topic.id ?? key);
+    const children = topic.children || [];
+    const item = { id, title: topic.title, description: topic.description || '', proportion: topic.proportion,
+      color: parent?.color ?? index % PALETTE_SIZE, depth: parent ? parent.depth + 1 : 0, covered: covered.has(topic.id), parent, children: [] };
+    if (expanded || !parent) item.children = build(children, item, `${key}-`);
+    else item.grandchildren = children.filter(validTopic).length;
+    return [item];
   });
+  const roots = build(hierarchy);
   if (!roots.length) return null;
-  return { roots, coverage: coverage && Array.isArray(coverage.covered) ? { covered: covered.size } : null, moreRoots: Number.isInteger(topics?.moreRoots) ? topics.moreRoots : 0 };
+  return { roots, undrawn, coverage: coverage && Array.isArray(coverage.covered) ? { covered: covered.size } : null,
+    moreRoots: expanded && topics?.explorerHierarchy ? 0 : Number.isInteger(topics?.moreRoots) ? topics.moreRoots : 0 };
 }
 
-/** Pixel layout: root bubbles with area proportional to share, sub-themes packed inside their root. */
-export function layoutTopicMap(model, width) {
+// Dense sibling groups use shelves instead of the more expensive radial search.
+function packTopics(radii, gap, squash) {
+  if (radii.length <= 48) return packCircles(radii, { gap, squash });
+  const largest = Math.max(...radii);
+  const width = Math.max(largest * 2, Math.sqrt(radii.reduce((sum, r) => sum + (2 * r + gap) ** 2, 0) / squash));
+  let x = 0, y = 0, rowHeight = 0;
+  return radii.map(r => {
+    if (x + 2 * r > width) { x = 0; y += rowHeight + gap; rowHeight = 0; }
+    const item = { x: x + r, y: y + r, r };
+    x += 2 * r + gap;
+    rowHeight = Math.max(rowHeight, 2 * r);
+    return item;
+  });
+}
+
+/** Pixel layout: sibling bubbles sized by share and packed inside their parent. */
+export function layoutTopicMap(model, width, { expanded = false } = {}) {
   const W = Math.max(280, Math.floor(width));
   const units = model.roots.map(root => Math.sqrt(root.proportion));
   const maxUnit = Math.max(...units);
-  const packed = packCircles(units, { gap: maxUnit * 0.07, squash: W < 520 ? 1 : 0.6 });
-  const inner = model.roots.map((root, i) => {
-    if (!root.children.length) return [];
-    const R = units[i];
-    const childRadii = root.children.map(child => R * Math.sqrt(child.proportion / root.proportion) * 0.8);
-    const spots = packCircles(childRadii, { gap: R * 0.04 });
-    // Centre the packed group on its bounding box before fitting it inside the theme.
-    const cx = (Math.min(...spots.map(spot => spot.x - spot.r)) + Math.max(...spots.map(spot => spot.x + spot.r))) / 2;
-    const cy = (Math.min(...spots.map(spot => spot.y - spot.r)) + Math.max(...spots.map(spot => spot.y + spot.r))) / 2;
-    const extent = Math.max(...spots.map(spot => Math.hypot(spot.x - cx, spot.y - cy) + spot.r));
-    const fit = Math.min(1, (R * 0.74) / extent);
-    // Leave the top of the root bubble for its curved title.
-    return spots.map(spot => ({ x: (spot.x - cx) * fit, y: (spot.y - cy) * fit + R * 0.12, r: spot.r * fit }));
-  });
+  const packed = packTopics(units, maxUnit * (expanded ? 0.11 : 0.07), W < 520 ? 1 : 0.6);
   const minX = Math.min(...packed.map(c => c.x - c.r));
   const maxX = Math.max(...packed.map(c => c.x + c.r));
   const minY = Math.min(...packed.map(c => c.y - c.r));
   const maxY = Math.max(...packed.map(c => c.y + c.r));
   const pad = 14;
-  const maxHeight = Math.min(420, Math.max(230, W * 0.56));
+  const maxHeight = expanded ? W * 0.62 : Math.min(420, Math.max(230, W * 0.56));
   const scale = Math.min((W - 2 * pad) / (maxX - minX), (maxHeight - 2 * pad - READOUT) / (maxY - minY));
   const height = Math.round((maxY - minY) * scale + 2 * pad + READOUT);
   const offsetX = (W - (maxX - minX) * scale) / 2 - minX * scale;
   const offsetY = pad - minY * scale;
   const items = [];
-  model.roots.forEach((root, i) => {
-    Object.assign(root, { x: round(packed[i].x * scale + offsetX), y: round(packed[i].y * scale + offsetY), r: round(packed[i].r * scale) });
-    items.push(root);
-    root.children.forEach((child, j) => {
-      Object.assign(child, { x: round(root.x + inner[i][j].x * scale), y: round(root.y + inner[i][j].y * scale), r: round(inner[i][j].r * scale) });
-      items.push(child);
+  function place(item, x, y, R) {
+    Object.assign(item, expanded ? { x, y, r: R } : { x: round(x), y: round(y), r: round(R) });
+    items.push(item);
+    if (!item.children.length) return;
+    const spots = packTopics(item.children.map(child => R * Math.sqrt(child.proportion / item.proportion) * 0.8), R * 0.04, 1);
+    // Leave the top of each parent bubble for its title.
+    const cx = (Math.min(...spots.map(spot => spot.x - spot.r)) + Math.max(...spots.map(spot => spot.x + spot.r))) / 2;
+    const cy = (Math.min(...spots.map(spot => spot.y - spot.r)) + Math.max(...spots.map(spot => spot.y + spot.r))) / 2;
+    const extent = Math.max(...spots.map(spot => Math.hypot(spot.x - cx, spot.y - cy) + spot.r));
+    const fit = Math.min(1, (R * (expanded ? 0.68 : 0.74)) / extent);
+    item.children.forEach((child, i) => {
+      const { x, y, r } = spots[i];
+      place(child, item.x + (x - cx) * fit, item.y + (y - cy) * fit + R * 0.12, r * fit);
     });
-  });
+  }
+  model.roots.forEach((root, i) => place(root, packed[i].x * scale + offsetX, packed[i].y * scale + offsetY, packed[i].r * scale));
   return { width: W, height, items };
 }
 
 /** Renders the topic map, or null when the hierarchy has no themes with a share. */
-export function renderTopicMap(topics, coverage) {
-  const model = topicMapModel(topics, coverage);
+export function renderTopicMap(topics, coverage, { expanded = false } = {}) {
+  const model = topicMapModel(topics, coverage, { expanded });
   if (!model) return null;
   const id = `tm${++instances}`;
-  const all = model.roots.flatMap(root => [root, ...root.children]);
+  const all = topicItems(model.roots);
   const nodes = new Map(all.map(item => [item.id, item]));
   const root = htmlEl('div', undefined, 'kg tm');
   const stage = htmlEl('div', undefined, 'kg-stage tm-stage');
@@ -688,7 +828,16 @@ export function renderTopicMap(topics, coverage) {
   const subCount = all.length - model.roots.length;
   root.append(stage, inspector, status, htmlEl('p', `Bubble area is each theme’s share of passages in the Foundry IQ topic graph${subCount ? '; sub-themes sit inside their theme' : ''}.`
     + `${model.coverage ? ' A ✓ marks themes these results cover.' : ''}`, 'kg-caption'));
-  const state = { hover: null, focus: null, pinned: null, current: null, intro: true, layout: null, svg: null };
+  if (expanded && model.moreRoots) root.append(htmlEl('p',
+    `This response did not retain ${plural(model.moreRoots, 'additional root theme')}. Only the available themes are shown.`, 'kg-caption'));
+  if (expanded && model.undrawn.length) {
+    const other = htmlEl('details', undefined, 'kg-unplotted');
+    const list = htmlEl('ul');
+    for (const item of model.undrawn) list.append(htmlEl('li', `${item.title}${validTopic(item) ? ` · ${percent(item.proportion)} of passages` : ' · share unavailable'}`));
+    other.append(htmlEl('summary', `Themes without a plottable share or parent (${model.undrawn.length})`), list);
+    root.append(other);
+  }
+  const state = { hover: null, focus: null, pinned: null, current: null, intro: !expanded, layout: null, svg: null };
   const facts = item => [`${percent(item.proportion)} of passages`, ...(item.children.length ? [plural(item.children.length, 'sub-theme')] : []),
     ...(item.grandchildren ? [`${plural(item.grandchildren, 'deeper theme')} in the list`] : [])].join(' · ');
   const coverageText = item => {
@@ -715,7 +864,7 @@ export function renderTopicMap(topics, coverage) {
     inspector.append(inspectorHead(item.parent ? `Sub-theme of ${item.parent.title}` : 'Theme', item.color, state.pinned === item, () => {
       state.pinned = null;
       update();
-      state.svg?.querySelector(`[data-node="${item.id}"]`)?.focus();
+      state.svg?.querySelector(`[data-node="${CSS.escape(item.id)}"]`)?.focus();
     }));
     inspector.append(htmlEl('p', item.title, 'kg-name'), htmlEl('p', facts(item), 'kg-meta'));
     if (item.description) inspector.append(htmlEl('p', item.description, 'kg-desc'));
@@ -729,7 +878,7 @@ export function renderTopicMap(topics, coverage) {
         const jump = htmlEl('button', undefined, `kg-jump kg-c${child.color}`);
         jump.type = 'button';
         jump.append(htmlEl('span', undefined, 'kg-dot'), htmlEl('span', `${child.title} · ${percent(child.proportion)}`, 'kg-jump-text'));
-        jump.addEventListener('click', () => { state.pinned = child; state.current = child; update(); state.svg?.querySelector(`[data-node="${child.id}"]`)?.focus(); });
+        jump.addEventListener('click', () => { state.pinned = child; state.current = child; update(); state.svg?.querySelector(`[data-node="${CSS.escape(child.id)}"]`)?.focus(); });
         const entry = htmlEl('li');
         entry.append(jump);
         list.append(entry);
@@ -742,7 +891,8 @@ export function renderTopicMap(topics, coverage) {
     const svg = state.svg;
     if (!svg) return;
     const active = state.pinned || state.hover || state.focus;
-    const near = new Set(active ? [active, ...(active.parent ? [active.parent] : []), ...active.children] : []);
+    const near = new Set(active ? [active, ...active.children] : []);
+    for (let ancestor = active?.parent; ancestor; ancestor = ancestor.parent) near.add(ancestor);
     svg.classList.toggle('kg-has-active', !!active);
     svg.querySelectorAll('[data-node]').forEach(element => {
       const item = nodes.get(element.dataset.node);
@@ -769,13 +919,30 @@ export function renderTopicMap(topics, coverage) {
   };
 
   function label(group, item, { lines: maxLines, size }) {
-    const lines = wrapText(item.title, item.r * 1.55, size, maxLines);
+    let lines = wrapText(item.title, item.r * 1.55, size, maxLines);
+    if (expanded) {
+      lines = [item.title];
+      size = Math.min(16, 1.72 * item.r / Math.max(4, textUnits(item.title)), item.r / 2);
+      if (size < 13) {
+        const words = item.title.trim().split(/\s+/);
+        const target = Math.max(textUnits(item.title) / 3, ...words.map(textUnits));
+        lines = [];
+        for (const word of words) {
+          const previous = lines.at(-1);
+          if (previous && lines.length < 3 && textUnits(`${previous} ${word}`) > target) lines.push(word);
+          else if (previous) lines[lines.length - 1] = `${previous} ${word}`;
+          else lines.push(word);
+        }
+        size = Math.min(16, 1.52 * item.r / Math.max(4, ...lines.map(textUnits)), item.r / (lines.length * .9));
+      }
+    }
     const pct = percent(item.proportion);
     const rows = lines.length ? [...lines, pct] : item.r >= 13 ? [pct] : [];
     const lineHeight = size * 1.18;
     const text = svgEl('text', { 'text-anchor': 'middle', y: round(-((rows.length - 1) * lineHeight) / 2 + size * 0.36) }, `tm-label${item.depth ? ' tm-label-sub' : ''}`);
     rows.forEach((line, i) => {
       const span = svgEl('tspan', { x: 0, dy: i ? round(lineHeight) : 0 }, i === rows.length - 1 ? 'tm-pct' : undefined);
+      if (expanded) span.style.fontSize = `${i === rows.length - 1 ? size * .82 : size}px`;
       span.textContent = line;
       text.append(span);
     });
@@ -783,7 +950,7 @@ export function renderTopicMap(topics, coverage) {
   }
 
   function draw(width) {
-    const layout = layoutTopicMap(model, width);
+    const layout = layoutTopicMap(model, width, { expanded });
     state.layout = layout;
     const svg = svgEl('svg', { width: layout.width, height: layout.height, viewBox: `0 0 ${layout.width} ${layout.height}`, role: 'group',
       'aria-label': `Topic map: ${plural(model.roots.length, 'theme')}${subCount ? ` and ${plural(subCount, 'sub-theme')}` : ''}, sized by share of passages. Arrow keys move between themes; Enter pins one.` },
@@ -816,28 +983,33 @@ export function renderTopicMap(topics, coverage) {
       // Visible text sits outside the button (named by its full aria-label) and follows the item's emphasis.
       const set = svgEl('g', { transform: `translate(${item.x} ${item.y})`, 'data-label-for': item.id }, 'kg-labelset');
       set.style.setProperty('--kg-delay', delay);
-      if (item.covered) {
+      if (item.covered && (!expanded || item.r >= 14)) {
         const badge = svgEl('g', { transform: `translate(${round(item.r * 0.7)} ${round(-item.r * 0.7)})` }, 'tm-badge');
         badge.append(svgEl('circle', { r: 8 }), Object.assign(svgEl('text', { 'text-anchor': 'middle', y: 3.6 }), { textContent: '✓' }));
         set.append(badge);
       }
-      if (!item.depth && item.children.length) {
+      if (item.children.length && (expanded || !item.depth)) {
         // The title follows the top edge of the bubble, above its sub-themes; the share sits at the bottom.
-        const radius = item.r - 13;
+        const radius = expanded ? item.r * .8 : item.r - 13;
         const start = (200 * Math.PI) / 180;
         const end = (340 * Math.PI) / 180;
         const arcId = `${id}-arc-${i}`;
-        defs.append(svgEl('path', { id: arcId, d: `M${round(Math.cos(start) * radius)} ${round(Math.sin(start) * radius)} A${round(radius)} ${round(radius)} 0 0 1 ${round(Math.cos(end) * radius)} ${round(Math.sin(end) * radius)}` }));
+        const coord = expanded ? value => value : round;
+        defs.append(svgEl('path', { id: arcId, d: `M${coord(Math.cos(start) * radius)} ${coord(Math.sin(start) * radius)} A${coord(radius)} ${coord(radius)} 0 0 1 ${coord(Math.cos(end) * radius)} ${coord(Math.sin(end) * radius)}` }));
         const title = svgEl('text', { 'text-anchor': 'middle' }, 'tm-label tm-arc');
         const path = svgEl('textPath', { href: `#${arcId}`, startOffset: '50%' });
-        path.textContent = fitText(item.title, radius * 2.3, 12);
+        path.textContent = expanded ? item.title : fitText(item.title, radius * 2.3, 12);
+        if (expanded) title.style.fontSize = `${Math.min(16, radius * 2.3 / textUnits(item.title), item.r * .21)}px`;
         title.append(path);
-        set.append(title, Object.assign(svgEl('text', { 'text-anchor': 'middle', y: round(item.r - 8) }, 'tm-label tm-pct'), { textContent: percent(item.proportion) }));
+        const share = svgEl('text', { 'text-anchor': 'middle', y: expanded ? item.r * .94 : round(item.r - 8) }, 'tm-label tm-pct');
+        share.textContent = percent(item.proportion);
+        if (expanded) share.style.fontSize = `${Math.min(13, item.r * .17)}px`;
+        set.append(title, share);
       } else label(set, item, item.depth ? { lines: item.r >= 30 ? 3 : 0, size: 11 } : { lines: item.r >= 44 ? 3 : item.r >= 30 ? 2 : 0, size: 12 });
       if (set.childNodes.length) names.append(set);
     });
     svg.append(layer, names);
-    state.roving = interactive(svg, { nodes, order, move, onChange: update, state });
+    state.roving = interactive(svg, { nodes, order, move, onChange: update, state, expanded });
     const hadFocus = stage.contains(document.activeElement) ? document.activeElement.dataset?.node : null;
     stage.replaceChildren(svg, card);
     state.svg = svg;
@@ -846,11 +1018,12 @@ export function renderTopicMap(topics, coverage) {
       setTimeout(() => svg.classList.remove('kg-intro'), 2200);
     }
     update();
-    if (hadFocus) svg.querySelector(`[data-node="${hadFocus}"]`)?.focus();
+    if (hadFocus) svg.querySelector(`[data-node="${CSS.escape(hadFocus)}"]`)?.focus();
   }
 
   renderInspector(null);
   keepFocusPreview(root, state, update);
-  watchWidth(stage, draw);
+  if (expanded) draw(1040);
+  else watchWidth(stage, draw);
   return root;
 }

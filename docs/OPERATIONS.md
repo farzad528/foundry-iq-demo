@@ -45,6 +45,12 @@ contain the entity). S08 shows text rows when a statement cannot be drawn (such 
 response rows remain in the API log. S09 retains the theme list. Motion is a one-time reveal plus finite pulses on
 the highlighted item, and reduced-motion preferences turn it off.
 
+Choose **Enlarge** on either graph to open the explorer without running another search. Drag to pan, use the wheel,
+pinch or zoom buttons to zoom, and choose **Fit to screen** to restore the full view. Arrow keys move between items,
+Enter pins details, and Escape closes the explorer. In Live S09 the explorer includes the themes from the topic-index
+response that the compact view omits. Older Recorded Samples can show only what the capture retained; the explorer
+indicates when additional roots were not retained.
+
 **What the model gets** describes what the displayed retrieval evidence supports, not what a model was prompted
 with or answered. The note names one primary BEFORE gap or **No material gap**. `config/studio-notes.json` pins each
 takeaway to the reviewed 5- or 10-result evidence from `config/studio-recorded.json`, including both arms' ranks,

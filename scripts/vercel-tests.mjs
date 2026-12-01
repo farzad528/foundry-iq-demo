@@ -18,7 +18,7 @@ import { imageOnlyQuery } from '../config/studio-languages.mjs';
 import { displayText, notConfigured, passageView, repairMojibake, frontMatter, METADATA_ONLY, snippetRanges } from '../assets/display.mjs';
 import { sanitize, safeUrl } from '../lib/normalize.mjs';
 import { readBounded } from '../lib/protocol.mjs';
-import { entityGraphModel, layoutEntityGraph, packCircles, topicMapModel, layoutTopicMap } from '../assets/graph-viz.mjs';
+import { entityGraphModel, fitGraphView, layoutEntityGraph, moveGraphView, packCircles, topicMapModel, layoutTopicMap } from '../assets/graph-viz.mjs';
 
 const KEY = 'QueryKeyForTestsOnly0123456789abcdefABCDEF';
 const ENDPOINT = 'https://foundry-iq-demos.search.windows.net';
@@ -1430,6 +1430,10 @@ test('industry S09 reads top themes or the focus theme from the topic graph, and
   assert.equal(result.enhanced.hits.length, 0);
   assert.equal(result.enhanced.topics.hierarchy.length, 8);
   assert.ok(result.enhanced.topics.moreRoots > 0);
+  const allThemes = result.enhanced.topics.explorerHierarchy;
+  assert.equal(allThemes.length, 8 + result.enhanced.topics.moreRoots);
+  assert.ok(allThemes.some(root => root.children.length), 'compact roots omit children, but the explorer retains them');
+  assert.equal(calls.filter(call => call.url.includes('/indexes/g-energy-topics/')).length, 1, 'no extra read for the explorer');
   const shares = result.enhanced.topics.hierarchy.map(root => root.proportion);
   assert.deepEqual(shares, [...shares].sort((a, b) => b - a), 'largest themes first');
   assert.equal(result.baseline.hits.length, 3);
@@ -1437,6 +1441,7 @@ test('industry S09 reads top themes or the focus theme from the topic graph, and
   result = await run(focus);
   assert.deepEqual(result.enhanced.topics.hierarchy.map(root => root.title), [focus.focusTopic]);
   assert.ok(result.enhanced.topics.hierarchy[0].children.length > 0);
+  assert.deepEqual(result.enhanced.topics.explorerHierarchy, allThemes, 'focused and overview queries read the same corpus');
   calls.length = 0;
   result = await run(diversity);
   assert.equal(result.enhanced.themesOnly, undefined);
@@ -1609,6 +1614,56 @@ test('the topic map sizes bubbles by share, keeps sub-themes inside their theme 
   }
   assert.ok(checked >= 5, `checked ${checked} recorded topic hierarchies`);
   assert.equal(topicMapModel({ hierarchy: [{ id: 'x', title: 'No share' }] }), null, 'a theme without a share is not drawn');
+});
+
+test('expanded entity layout leaves room for dense columns and long labels, and keeps unmatched endpoints', () => {
+  const label = 'A long Japanese entity label: '.repeat(5) + '保証契約文書';
+  const statement = { hops: [{ from: 'a', to: 'b', relation: 'made by' }], columns: ['a', 'b'],
+    rows: [...Array.from({ length: 14 }, (_, i) => ({ values: { a: `Source ${i}`, b: `${label} ${i}` } })),
+      { values: { a: 'Unlinked endpoint', b: null } }] };
+  const model = entityGraphModel(statement, { expanded: true });
+  const layout = layoutEntityGraph(model, 900, { expanded: true });
+  assert.equal(model.nodes.length, 29);
+  assert.equal(layout.edges.length, 14);
+  assert.equal(model.nodes.find(item => item.value === 'Unlinked endpoint').edges.length, 0);
+  assert.ok(layout.width > 900);
+  for (const column of layout.columns) {
+    assert.ok(!column.compact);
+    for (const node of column.nodes) assert.ok(node.r > 0 && node.y < layout.height && node.x + node.r + node.value.length * 6 < layout.width);
+  }
+});
+
+test('expanded topic layout keeps every level and fits dense siblings without changing their relative area', () => {
+  const grandchild = { id: 'deep', title: 'Nested theme', proportion: 0.02 };
+  const first = { id: 'parent', title: 'Root', proportion: .35, children: [{ id: 'child', title: 'Child', proportion: .12, children: [grandchild] }] };
+  const other = Array.from({ length: 53 }, (_, i) => ({ id: `t${i}`, title: `Theme ${i}`, proportion: .15 / (i + 1) }));
+  const missing = { title: 'Share not returned', proportion: null };
+  const model = topicMapModel({ hierarchy: [first], moreRoots: 54, explorerHierarchy: [first, ...other, missing] }, { covered: [grandchild.id] }, { expanded: true });
+  const { items, height } = layoutTopicMap(model, 1040, { expanded: true });
+  assert.equal(items.length, 56);
+  assert.equal(model.moreRoots, 0);
+  assert.deepEqual(model.undrawn, [missing]);
+  assert.equal(items[2].depth, 2);
+  assert.equal(items[2].covered, true);
+  for (const item of items) {
+    assert.ok(item.x - item.r >= 0 && item.x + item.r <= 1040 && item.y - item.r >= 0 && item.y + item.r < height);
+    if (item.parent) assert.ok(Math.hypot(item.x - item.parent.x, item.y - item.parent.y) + item.r <= item.parent.r);
+  }
+  model.roots.forEach((root, i) => {
+    assert.ok(Math.abs((root.r / items[0].r) ** 2 - root.proportion / first.proportion) < 1e-8);
+    for (const otherRoot of model.roots.slice(i + 1)) assert.ok(Math.hypot(root.x - otherRoot.x, root.y - otherRoot.y) >= root.r + otherRoot.r);
+  });
+});
+
+test('the explorer fits a portrait viewport and pans and zooms around the grabbed point within bounds', () => {
+  const fit = fitGraphView({ x: 0, y: 0, width: 800, height: 600 }, { width: 400, height: 600 });
+  assert.deepEqual(fit, { x: 0, y: -300, width: 800, height: 1200 });
+  const from = { x: .25, y: .5 }, to = { x: .4, y: .6 };
+  const zoom = moveGraphView(fit, fit, from, to, 2);
+  assert.deepEqual(zoom, { x: 40, y: -60, width: 400, height: 600 });
+  assert.deepEqual(moveGraphView(zoom, fit, from, { x: 2, y: -2 }), { x: 0, y: 300, width: 400, height: 600 });
+  assert.deepEqual(moveGraphView(zoom, fit, from, from, .01), fit);
+  assert.equal(moveGraphView(zoom, fit, from, from, 1000).width, fit.width / 48);
 });
 
 // Vercel Git deployments of main: committed root config and wrappers, and the private build bundle.

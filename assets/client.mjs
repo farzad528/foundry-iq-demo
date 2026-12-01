@@ -1,6 +1,6 @@
 import { initHeader, currentLanguage, currentLanguageLabel, setLanguageLocked } from './header.mjs';
 import { displayText, passageView, repairMojibake, notConfigured, snippetRanges } from './display.mjs';
-import { renderEntityGraph, renderTopicMap } from './graph-viz.mjs';
+import { attachGraphViewport, renderEntityGraph, renderTopicMap } from './graph-viz.mjs';
 
 const element = id => document.getElementById(id);
 let scenarios = [];
@@ -452,8 +452,9 @@ function renderArm(side, arm, scenario, result, reviewed, parts) {
     container.append(answer);
   }
   if (arm.topicCoverage) container.append(coverageLine(arm.topicCoverage));
-  if (arm.graph?.kind === 'native') container.append(renderNativeGraph(arm, side));
-  if (arm.topics?.kind === 'native') container.append(renderThemes(arm));
+  const graphMode = result.mode === 'sample' ? result.recorded ? 'Recorded Sample' : 'Sample mode' : 'Live data';
+  if (arm.graph?.kind === 'native') container.append(renderNativeGraph(arm, side, graphMode));
+  if (arm.topics?.kind === 'native') container.append(renderThemes(arm, graphMode));
   if (arm.graph?.edges) {
     const details = node('details', undefined, 'graph-details');
     const graph = node('div', undefined, 'graph');
@@ -587,7 +588,48 @@ function renderPathRow(statement, row, side, arm) {
   }
   return item;
 }
-function renderNativeGraph(arm, side) {
+function addGraphExplorer(inline, title, mode, render) {
+  const button = (label, className = 'btn copy-btn') => Object.assign(node('button', label, className), { type: 'button' });
+  const opener = button('Enlarge');
+  opener.setAttribute('aria-label', `Enlarge ${title.toLowerCase()}`);
+  opener.setAttribute('aria-haspopup', 'dialog');
+  const actions = node('div', undefined, 'kg-actions');
+  actions.append(opener);
+  inline.prepend(actions);
+  opener.addEventListener('click', () => {
+    const graph = render();
+    const dialog = node('dialog', undefined, 'modal graph-explorer');
+    const titleBlock = node('div');
+    const heading = node('h2', title);
+    heading.id = 'graph-explorer-title';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    titleBlock.append(node('p', `AFTER · ${mode}`, 'eyebrow'), heading);
+    const close = button('Close');
+    const header = node('div', undefined, 'sheet-head');
+    header.append(titleBlock, close);
+    const toolbar = node('div', undefined, 'kg-toolbar');
+    const zoomOut = button('Zoom out');
+    const zoomIn = button('Zoom in');
+    const fitButton = button('Fit to screen');
+    toolbar.append(zoomOut, zoomIn, fitButton, node('span', 'Drag to pan · Wheel or pinch to zoom', 'meta'));
+    const body = node('div', undefined, 'kg-explorer-body');
+    body.append(toolbar, graph);
+    dialog.append(header, body);
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => {
+      const citation = event.target.closest('a[href^="#enhanced-evidence-"]');
+      if (!citation) return;
+      dialog.returnFocus = element(citation.hash.slice(1));
+      dialog.close();
+    }, true);
+    setupDialog(dialog);
+    inline.append(dialog);
+    showDialog(dialog, opener, close);
+    const stop = attachGraphViewport(graph, { zoomIn, zoomOut, fitButton });
+    dialog.addEventListener('close', () => { stop(); dialog.remove(); }, { once: true });
+  });
+}
+function renderNativeGraph(arm, side, mode) {
   const section = node('section', undefined, 'graph-native');
   section.setAttribute('aria-label', 'Graph paths');
   for (const statement of arm.graph.statements) {
@@ -600,8 +642,12 @@ function renderNativeGraph(arm, side) {
     if (statement.outcome === 'absence') block.append(node('p', 'Foundry IQ returned no rows for this pattern, so no such path exists in the graph.', 'graph-note'));
     else if (statement.outcome === 'none') block.append(node('p', 'The graph has no relationship for this. Nothing was substituted.', 'graph-note'));
     if (count) {
-      const visual = side === 'enhanced' && renderEntityGraph(statement, { display: shownValue, citations: ids => citationLinks(ids, side, arm) });
-      if (visual) block.append(visual);
+      const options = { display: shownValue, citations: ids => citationLinks(ids, side, arm) };
+      const visual = side === 'enhanced' && renderEntityGraph(statement, options);
+      if (visual) {
+        addGraphExplorer(visual, 'Entity graph', mode, () => renderEntityGraph(statement, { ...options, expanded: true }));
+        block.append(visual);
+      }
       else {
         const list = node('ul', undefined, 'graph-rows');
         statement.rows.slice(0, 4).forEach(row => list.append(renderPathRow(statement, row, side, arm)));
@@ -625,14 +671,17 @@ function coverageLine(coverage) {
   }
   return line;
 }
-function renderThemes(arm) {
+function renderThemes(arm, mode) {
   const section = node('details', undefined, 'themes');
   section.open = true;
   const covered = new Set(arm.topicCoverage?.covered || []);
   section.append(node('summary', 'Corpus themes from the Foundry IQ topic graph'));
   // The topic map draws the hierarchy; the list below gives every theme as text.
   const map = renderTopicMap(arm.topics, arm.topicCoverage);
-  if (map) section.append(map);
+  if (map) {
+    addGraphExplorer(map, 'Topic graph', mode, () => renderTopicMap(arm.topics, arm.topicCoverage, { expanded: true }));
+    section.append(map);
+  }
   const list = node('ul', undefined, 'theme-tree');
   const bar = (topic, depth) => {
     const item = node('li', undefined, `theme depth-${depth}${covered.has(topic.id) ? ' covered' : ''}`);
