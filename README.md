@@ -4,7 +4,11 @@ Explore the power of knowledge retrieval with Microsoft Foundry IQ. Compare retr
 
 [**Launch the playground →**](https://foundry-iq-demo-studio.vercel.app)
 
-[![Agentic search on the Zava demo store: single-pass retrieval (BEFORE) beside single-index agentic retrieval (AFTER), which issued a follow-up sub-query and moved the defective goods process from #7 to #1](docs/images/foundry-iq-demo-studio.png)](https://foundry-iq-demo-studio.vercel.app)
+[![Foundry IQ agentic search on the synthetic Zava demo store, from a recorded Live run. Question: My drill's power brick croaked seven weeks in. Do I get my money back? BEFORE, single-pass hybrid retrieval: the top 3 are an unrelated water-damage case, a similar charging-failure case and the battery recall policy; the defective goods process that answers the question is buried at #7. AFTER, agentic retrieval with Microsoft Retriever 1, which issued one follow-up sub-query: the defective goods process is #1, up from #7 (contact support for assessment with receipt, serial number and battery lot; not an automatic refund), and the battery warranty rises from #8 to #3.](docs/images/readme-hero-agentic.png)](https://foundry-iq-demo-studio.vercel.app)
+
+Entity graph search connects facts that plain retrieval returns as separate passages:
+
+[![Foundry IQ entity graph search on the synthetic Zava demo store, from a recorded Live run. Question: Which customer support case involves a production lot that current recall guidance says to isolate, and which incident affects that lot? BEFORE, source-document retrieval: 5 separate passages, with the recall guidance at #1, the B-17 incident at #2 and the support case only at #5; the pieces are there but nothing joins them. AFTER, the Foundry IQ entity graph: one cited row joins support case CASE-001 to lot LOT-2407-A, which recall guidance POL-RECALL-v2 says to isolate and incident INC-2026-017 affects; the case also involves drill DRILL-1001. The graph is drawn from the 1 row Foundry IQ returned: 5 entities and 4 relationships.](docs/images/readme-hero-graph.png)](https://foundry-iq-demo-studio.vercel.app)
 
 ## What you can explore
 

@@ -33,7 +33,8 @@ two-space JavaScript style and explicit imports.
 - `config/studio-recorded.json`, `config/studio-notes.json`: recorded Live responses replayed as Sample, and the evidence
   assessments shown only when the comparison matches what was reviewed. `samples/`: fictional Zava citation documents.
 - `scripts/build-vercel.mjs` (build), `scripts/serve.mjs` (local and App Service server), `scripts/validate-artifact.mjs`,
-  the `scripts/*-tests.mjs` suites and `scripts/generate-studio.mjs` (Sample illustrations and test corpus).
+  the `scripts/*-tests.mjs` suites, `scripts/generate-studio.mjs` (Sample illustrations and test corpus) and
+  `scripts/render-readme-hero.mjs` (README images from the recorded Sample).
 - `scripts/deploy-appservice.mjs`: builds, validates, packages and zip-deploys to App Service with the operator's Azure CLI
   sign-in. One-time App Service setup and role assignments are documented in `docs/OPERATIONS.md`.
 - `vercel.json`, `api/`, `scripts/vercel-build.mjs`: Vercel Git deployments of `main`. The root config and Function
