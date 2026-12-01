@@ -40,7 +40,26 @@ Entity graph search connects facts that plain retrieval returns as separate pass
 
 Multimodal retrieval is available on the Zava demo store and the fashion product images demo; the fashion demo covers filtered search, scoring profiles and multimodal retrieval only. In French, Spanish, Japanese and German, the Zava graph scenarios use the English graph. Sources and licenses are listed under [Data sources](https://foundry-iq-demo-studio.azurewebsites.net/about#data-sources).
 
-The fashion demo uses [Fashion Product Images (Small)](https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small), uploaded to Kaggle by Param Aggarwal and listed there under the MIT license; the photos are the uploader's catalog images and their rights are as declared by the uploader, not independently verified. See the [dataset rights note](docs/OPERATIONS.md#product-image-industries-s11-and-the-fashion-product-images-dataset).
+### Retail · Fashion product images
+
+- **Dataset:** Param Aggarwal (2019). *Fashion Product Images (Small)* [Dataset]. Kaggle.
+  https://doi.org/10.34740/KAGGLE/DS/175990 ·
+  <https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small>
+- **Origin:** According to the dataset's Kaggle provenance, the product data and photos
+  were collected from the Indian fashion retailer myntra.com. Product photos, product
+  names and brand names belong to Myntra, the brands, or their respective owners.
+- **License:** Kaggle currently labels the dataset MIT. Until mid-2024 the same listing read
+  "Data files © Original Authors". The label is the uploader's declaration; Microsoft has not
+  verified it, and it may not cover the photographs. Crediting the source does not clear rights.
+- **What this demo uses:** a 3,000-product subset of `styles.csv`. Labels are shown as
+  published; no price, popularity or inventory data is added. The photos are used only to
+  compute image vectors: the operator uploads resized copies to their own private Blob
+  storage at prepare time. No photo is stored in this repository or shown in the app
+  (see the [dataset rights note](docs/OPERATIONS.md#product-image-industries-s11-and-the-fashion-product-images-dataset)).
+- **No affiliation:** This demo is not affiliated with or endorsed by Kaggle, Param Aggarwal,
+  Myntra or any brand shown.
+- **Removal:** To request removal of an item, open an issue at
+  <https://github.com/farzad528/foundry-iq-demo/issues>.
 
 ## Getting started
 

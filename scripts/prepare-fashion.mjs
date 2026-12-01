@@ -1,7 +1,8 @@
 // Offline preparation of the Fashion Product Images industry corpus (no network and no Azure calls).
 // Reads the dataset's styles.csv, selects a deterministic, filtered subset and writes one readable JSON per
-// product (products/fpi-<id>.json) plus manifest.json. Image resizing (512 px JPEG for embedding, 256 px WebP
-// thumbnails) and the manual image review happen outside this script; pass --images to hash the prepared JPEGs.
+// product (products/fpi-<id>.json) plus manifest.json. Image resizing (512 px JPEG for embedding, uploaded only to the
+// operator's own private Blob container) and the manual image review happen outside this script; pass --images to hash
+// the prepared JPEGs. No product photo is ever written to this repository or the build.
 //
 //   node scripts/prepare-fashion.mjs --styles <styles.csv> --out <dir> [--images <dir>] [--size 3000] [--cap 150] [--seed fashion-v1]
 //                                    [--exclude <ids.txt>] [--source <text>] [--license <text>] [--image-model <name>]
@@ -82,7 +83,6 @@ export function toProductDocument(row, { source, license, imageSha256 } = {}) {
     usage,
     // Derived from year only; used for date sorting, not as a real release date.
     collectionDate: year ? `${year}-01-01T00:00:00Z` : null,
-    thumbnailUrl: `/datasets/fashion/thumbs/${id}.webp`,
     image: { blob: `images/${id}.jpg`, ...(imageSha256 ? { sha256: imageSha256 } : {}) },
     scope: 'public',
     variant: 'primary',

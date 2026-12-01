@@ -3882,14 +3882,14 @@
    "label": "Retail · Fashion product images",
    "short": "Fashion product images",
    "group": "Retail",
-   "blurb": "A 3,000-product subset of the Fashion Product Images (Small) dataset: product photos with gender, category, colour, season, year and usage labels.",
-   "aboutNote": "Dataset by Param Aggarwal, published on Kaggle as Fashion Product Images (Small); the uploader declares the MIT license, which this demo has not independently verified. Credit is not a rights clearance. Product names and labels are shown as published; season and usage are the dataset's own labels, and no popularity, price or inventory signal is added.",
+   "blurb": "A 3,000-product subset of the Fashion Product Images (Small) dataset: products with gender, category, colour, season, year and usage labels, searchable by what their photos look like.",
+   "aboutNote": "Products and photos: Fashion Product Images (Small) by Param Aggarwal on Kaggle (doi:10.34740/KAGGLE/DS/175990), collected from myntra.com. Labeled MIT on Kaggle; not verified. Photos and brand names belong to their owners, and Microsoft is not affiliated with or endorsed by them. The photos are used only for image search and are not shown in this demo. Labels are shown as published; no price, popularity or inventory signal is added. To request removal of an item, open an issue at github.com/farzad528/foundry-iq-demo/issues.",
    "sources": [
     {
      "agency": "Kaggle (Param Aggarwal)",
      "name": "Fashion Product Images (Small)",
      "url": "https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small",
-     "license": "MIT, as declared by the uploader (not independently verified); 3,000-product subset, thumbnails resized to WebP"
+     "license": "MIT as labeled on Kaggle (was \"Data files © Original Authors\" until 2024); not independently verified; photos from myntra.com, rights belong to their owners. 3,000-product subset; photos are not shown. doi:10.34740/KAGGLE/DS/175990"
     }
    ],
    "languages": [
@@ -3920,7 +3920,7 @@
    "sourceHosts": [
     "www.kaggle.com"
    ],
-   "dataNote": "Public product-image dataset (Kaggle, MIT as declared by the uploader)",
+   "dataNote": "Kaggle product-image dataset (collected from myntra.com; MIT label not verified)",
    "scenarioDescriptions": {
     "S11": "Product photos searched by what they look like: the text is vectorized into the same image space as the photos, so patterns, prints and logos match even when the product name never mentions them."
    },

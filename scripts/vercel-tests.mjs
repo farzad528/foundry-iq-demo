@@ -1127,6 +1127,9 @@ test('build pins industry bindings to attested ETags, checks the public catalog 
   const s05Recordings = first => ({ entries: Object.fromEntries(s05.map((preset, i) => [`healthcare|en|S05|${preset.query}`, { result: i === 0 ? top1('A', first) : top1('A', 'B') }])) });
   assert.deepEqual(industryRecordingProblems(ordered, ['healthcare'], s05Recordings('B')), []);
   assert.match(industryRecordingProblems(ordered, ['healthcare'], s05Recordings('A'))[0], /healthcare S05: the first example has the same #1 in both arms/);
+  const withPhoto = s05Recordings('B');
+  Object.values(withPhoto.entries)[1].result.enhanced.hits[0].thumbnailUrl = '/datasets/healthcare/thumbs/x.webp';
+  assert.match(industryRecordingProblems(ordered, ['healthcare'], withPhoto)[0], /recording references a product photo/);
   assert.deepEqual(industryRecordingProblems(industryCatalog, ['retail'], partial), [], 'only enabled industries are checked');
   const page = readFileSync(new URL('../page.html', import.meta.url), 'utf8');
   assert.match(pageWithIndustries(page, ids), /<meta name="studio-industries" content="healthcare,retail">/);
@@ -1142,8 +1145,8 @@ test('build pins industry bindings to attested ETags, checks the public catalog 
   assert.match(withSources, /<footer><span>Public and synthetic demo data · <a href="#data-sources">Data sources<\/a>/);
   assert.ok(!withSources.includes('All content is synthetic (Zava Retail)'));
   const withFashion = aboutWithDataSources(about, industryCatalog, ['healthcare', 'fashion']);
-  assert.match(withFashion, /Fashion Product Images \(Small\)<\/a><span class="license">MIT, as declared by the uploader \(not independently verified\)/);
-  assert.match(withFashion, /Dataset by Param Aggarwal/);
+  assert.match(withFashion, /Fashion Product Images \(Small\)<\/a><span class="license">MIT as labeled on Kaggle \(was &quot;Data files © Original Authors&quot; until 2024\); not independently verified; photos from myntra\.com/);
+  assert.match(withFashion, /Fashion Product Images \(Small\) by Param Aggarwal on Kaggle \(doi:10\.34740\/KAGGLE\/DS\/175990\), collected from myntra\.com/);
   assert.match(withFashion, /Fashion product images searches a public dataset credited below/);
   assert.match(withFashion, /Fashion product images covers S05, S06, S11\./);
   assert.ok(!aboutWithDataSources(about, industryCatalog, ['fashion']).includes('U.S. government'), 'a dataset-only build makes no government claim');
@@ -1881,12 +1884,11 @@ test('a product-image industry runs S11 text-to-image and image queries on its o
   assert.equal(searchVersion(vectorCall.url), AGENTIC_SEARCH_API_VERSION);
   assert.deepEqual(body(vectorCall).vectorQueries, [{ kind: 'text', text: 'red running shoes', fields: 'imageVector', k: 10, exhaustive: true }]);
   assert.equal(body(vectorCall).search, undefined);
-  assert.ok(calls.every(call => !body(call).select.split(',').some(field => ['url', 'sourceId'].includes(field))), 'an index without url or sourceId never selects them');
+  assert.ok(calls.every(call => !body(call).select.split(',').some(field => ['url', 'sourceId', 'thumbnailUrl'].includes(field))), 'an index without url or sourceId never selects them, and photo paths are never selected');
   assert.equal(text.enhanced.hits[0].sourceId, 'fpi-1', 'hits fall back to the document id');
-  assert.equal(text.enhanced.hits[0].thumbnailUrl, '/datasets/fashion/thumbs/fpi-1.webp');
   assert.equal(text.enhanced.trace.configuration.imageEncoder.corpusManifestHash, 'b'.repeat(64));
-  assert.equal(safeUrl('/datasets/fashion/thumbs/fpi-1.webp'), '/datasets/fashion/thumbs/fpi-1.webp');
-  assert.equal(text.enhanced.hits[1].thumbnailUrl, undefined, 'off-origin thumbnails are dropped on the server');
+  assert.ok(text.enhanced.hits.every(hit => !('thumbnailUrl' in hit)), 'industry product photos are dropped on the server');
+  assert.equal(safeUrl('/datasets/fashion/thumbs/fpi-1.webp'), null, 'the client accepts no industry photo path');
   calls.length = 0;
   const png = illustrationPng(0).toString('base64');
   const image = await (await app.handle('run', post('run', fashionBody('S11', { query: 'Image-only reference search', imageInput: { mimeType: 'image/png', base64: png } })), env())).json();

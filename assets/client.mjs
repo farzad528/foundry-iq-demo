@@ -58,8 +58,7 @@ const safeUrl = value => {
   try {
     const url = new URL(value, location.origin);
     if (url.username || url.password) return null;
-    if (url.origin === location.origin) return url.pathname.startsWith('/samples/')
-      || /^\/datasets\/[a-z]+\/thumbs\/[a-z0-9-]+\.webp$/.test(url.pathname) && !url.search ? url.href : null;
+    if (url.origin === location.origin) return url.pathname.startsWith('/samples/') ? url.href : null;
     // Industry citations open the original public source, only on that industry's reviewed hosts.
     const hosts = configuration?.industry?.sourceHosts || [];
     return url.protocol === 'https:' && !url.port && hosts.includes(url.host) ? url.href : null;
@@ -335,12 +334,7 @@ function renderHit(hit, side, index, baselineIds, reviewed, parts) {
   head.append(node('span', `#${hit.rank || index + 1}`, 'rank'), sourceLink(hit));
   card.append(head);
   const image = safeUrl(hit.thumbnailUrl);
-  if (image) {
-    const img = Object.assign(node('img'), { src: image, alt: shownTitle(hit) || 'Synthetic product illustration', loading: 'lazy' });
-    // Builds bundle only the photos their recorded examples show; a Live hit outside that set gets a labelled placeholder.
-    img.addEventListener('error', () => img.replaceWith(node('div', 'Photo not bundled in this build', 'image-missing')), { once: true });
-    card.append(img);
-  }
+  if (image) card.append(Object.assign(node('img'), { src: image, alt: shownTitle(hit) || 'Synthetic product illustration', loading: 'lazy' }));
   const content = node('div', undefined, 'hit-body');
   // The title opens the result details drawer; its hit area covers the card (links and disclosures stay on top).
   const open = node('button', shownTitle(hit) || hit.id, 'hit-open');

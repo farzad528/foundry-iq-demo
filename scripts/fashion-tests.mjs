@@ -42,12 +42,12 @@ test('the fashion subset is deterministic, de-duplicated, capped per article typ
   assert.equal(reviewed.excluded['missing-image'], 1);
 });
 
-test('fashion product documents use real metadata only, a same-origin thumbnail and a stable corpus hash', () => {
+test('fashion product documents use real metadata only, no photo path and a stable corpus hash', () => {
   const [shirt, , , , , , , shoes] = parseStyles(styles);
   const document = toProductDocument(shirt, { source: 'Fixture', imageSha256: 'a'.repeat(64) });
   assert.equal(document.id, 'fpi-15970');
   assert.equal(document.content, "Men's navy blue shirts · Topwear · Casual · Fall 2011");
-  assert.equal(document.thumbnailUrl, '/datasets/fashion/thumbs/fpi-15970.webp');
+  assert.ok(!('thumbnailUrl' in document), 'product photos are never served by the app');
   assert.equal(document.collectionDate, '2011-01-01T00:00:00Z');
   assert.ok(!['price', 'rating', 'popularity', 'inventory', 'stock'].some(key => key in document), 'no fabricated commerce signals');
   const sparse = toProductDocument(shoes);

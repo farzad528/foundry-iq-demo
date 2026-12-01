@@ -493,15 +493,25 @@ example `newest`, `season`, `occasion`, `colour`) and S11 (image search). It use
 standard index search only (keyword, vector and hybrid; no agentic retrieval),
 with the semantic ranker off unless measured as worthwhile.
 
-**Status: enabled in the catalog; Live needs the private bundle.** The `fashion`
-industry (index `foundry-iq-fashion`, 3,000 products) uses
-[Fashion Product Images (Small)](https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small),
-uploaded to Kaggle by Param Aggarwal. The uploader labels the dataset MIT, but
-the image rights and provenance have not been independently verified. Product
-photographs and trademarks belong to their respective owners; attribution does
-not itself establish permission to use them. The Hugging Face mirror declares
-no license. The credit appears in the catalog's About note, the About page's
-Data sources and the README.
+**Status: in the catalog, not enabled in production; Live needs the private
+bundle.** The `fashion` industry (index `foundry-iq-fashion`, 3,000 products)
+uses Param Aggarwal (2019), *Fashion Product Images (Small)*, Kaggle,
+[doi:10.34740/KAGGLE/DS/175990](https://doi.org/10.34740/KAGGLE/DS/175990)
+([listing](https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small)).
+According to the dataset's Kaggle provenance, the product data and photos were
+collected from myntra.com, whose terms do not permit republishing its images.
+Kaggle labels the dataset MIT; until 2024 the listing read "Data files ©
+Original Authors". That label is the uploader's declaration, has not been
+verified and may not cover the photographs. Photos, product names and brand
+names belong to their owners; crediting the source does not clear rights, and
+the demo is not affiliated with or endorsed by Kaggle, the uploader, Myntra or
+any brand. The Hugging Face mirror declares no license. The credit appears in
+the catalog's About note, the About page's Data sources and the README.
+Removal requests go to the repository's GitHub issues: remove the product from
+the subset, the index and the recordings.
+
+**Enabling fashion publicly needs CELA/OSPO sign-off** on the dataset's rights.
+Until then, keep `fashion` out of the production `STUDIO_INDUSTRIES`.
 
 The public build (no `STUDIO_INDUSTRIES`) does not include fashion. A private
 build adds `fashion` to `STUDIO_INDUSTRIES` and its binding and attestation to
@@ -527,13 +537,15 @@ or `sourceId` field, so the industry select list omits them; hits fall back to
   Vision limit) runs text-to-image. Every hit must carry the bound
   `imageModel`, `imageModelVersion`, `imageDimensions` and `imageManifestHash`,
   or the arm fails with `studio_image_corpus_mismatch`.
-- **Thumbnails** are returned only as this build's own
-  `/datasets/<id>/thumbs/<name>.webp` paths (CSP `img-src 'self'`); any other
-  value is dropped on the server. Only the thumbnails that recorded hits show
-  are committed (`datasets/fashion/thumbs/`, 172 files, about 430 KB); the build
-  copies them and fails if a recorded hit's thumbnail is missing. A Live hit
-  without a bundled thumbnail shows a “Photo not bundled in this build”
-  placeholder.
+- **No product photos are shown.** The repository and the build contain no
+  dataset images, the server drops `thumbnailUrl` from every industry hit, and
+  the build fails if a recording references a product photo. Results show the
+  product name and labels only. Showing photos at runtime from the operator's
+  own Blob storage is not implemented: the container is private (managed
+  identity only), the Functions call Search only, and the CSP allows
+  `img-src 'self'`, so it would need a public or SAS-signed container, the
+  storage host in the CSP and the rights sign-off above. The index and template
+  keep a `thumbnailUrl` field only to match the deployed index.
 
 **Ingestion (Blob indexer, one readable JSON per product).**
 

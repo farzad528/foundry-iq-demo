@@ -170,6 +170,8 @@ export function industryRecordingProblems(catalog, enabled, recorded) {
         if (!entry) continue;
         const result = entry.result || {};
         if (result.executionStatus !== 'success' || result.baseline?.status !== 'success' || result.enhanced?.status !== 'success') problems.push(`${id} ${preset.id}: recording is not a successful comparison`);
+        // Industry product photos are never bundled or shown, so recordings must not reference them.
+        if ([result.baseline, result.enhanced].some(arm => arm?.hits?.some(hit => 'thumbnailUrl' in hit))) problems.push(`${id} ${preset.id}: recording references a product photo`);
       }
       // The first (default) example should show a different #1 in BEFORE and AFTER whenever another example does.
       const sameTop1 = preset => {
@@ -182,21 +184,6 @@ export function industryRecordingProblems(catalog, enabled, recorded) {
     }
   }
   return problems;
-}
-
-/** Industry thumbnails bundled into the build, and any recorded thumbnail that would be missing from it. */
-export function industryThumbs(enabled, recorded, root = '.') {
-  const files = enabled.flatMap(id => {
-    const dir = join(root, 'datasets', id, 'thumbs');
-    return existsSync(dir) ? readdirSync(dir).filter(name => /^[a-z0-9-]+\.webp$/.test(name)).map(name => `datasets/${id}/thumbs/${name}`) : [];
-  });
-  const have = new Set(files.map(path => `/${path}`));
-  const missing = new Set();
-  for (const entry of Object.values(recorded.entries || {})) {
-    if (!enabled.includes(entry.industry)) continue;
-    for (const arm of [entry.result?.baseline, entry.result?.enhanced]) for (const hit of arm?.hits || []) if (hit.thumbnailUrl && !have.has(hit.thumbnailUrl)) missing.add(hit.thumbnailUrl);
-  }
-  return { files, missing: [...missing] };
 }
 
 /** Lists the industries compiled into this build on the demo page, so the client never requests an unknown one. */
@@ -446,8 +433,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (missingIndustrySamples.length) process.stdout.write(`WARNING: development build without industry recorded Sample (${missingIndustrySamples.length} gaps).\n`);
   const recordingProblems = industryRecordingProblems(industryCatalog, enabledIndustries, recorded);
   if (recordingProblems.length) throw new Error(`Invalid industry recordings:\n${recordingProblems.join('\n')}`);
-  const thumbs = industryThumbs(enabledIndustries, recorded);
-  if (thumbs.missing.length) throw new Error(`Recorded industry thumbnails missing from datasets/ (${thumbs.missing.length}):\n${thumbs.missing.slice(0, 8).join('\n')}`);
   // Industry graph (S08/S09): optional private binding plus the graph service's attested schemas.
   const industryGraphConfig = JSON.parse(readFileSync('config/studio-industry-graph.json', 'utf8'));
   const industryGraphPath = process.env.STUDIO_PRIVATE_INDUSTRY_GRAPH, graphAttestationPath = process.env.STUDIO_PRIVATE_INDUSTRY_GRAPH_ATTESTATIONS;
@@ -486,7 +471,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   write('public/LICENSE', readFileSync('LICENSE'));
   for (const path of sampleFiles()) write(`public/${path}`, readFileSync(path));
   for (const [image, index] of sampleImages) write(`public/samples/${image}.png`, illustrationPng(index));
-  for (const path of thumbs.files) write(`public/${path}`, readFileSync(path));
 
   // Server-only modules and private data.
   for (const path of [...SERVER_MODULES, ...serverConfigFiles()]) {
