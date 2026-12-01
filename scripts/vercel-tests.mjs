@@ -1145,7 +1145,7 @@ test('build pins industry bindings to attested ETags, checks the public catalog 
   assert.match(withSources, /<footer><span>Public and synthetic demo data · <a href="#data-sources">Data sources<\/a>/);
   assert.ok(!withSources.includes('All content is synthetic (Zava Retail)'));
   const withFashion = aboutWithDataSources(about, industryCatalog, ['healthcare', 'fashion']);
-  assert.match(withFashion, /Fashion Product Images \(Small\)<\/a><span class="license">MIT as labeled on Kaggle \(was &quot;Data files © Original Authors&quot; until 2024\); not independently verified; photos from myntra\.com/);
+  assert.match(withFashion, /Fashion Product Images \(Small\)<\/a><span class="license">MIT as labeled on Kaggle since Sep 2024 \(previously &quot;Unknown&quot;, then &quot;Data files © Original Authors&quot;; no new data version\); not independently verified; photos from myntra\.com, whose terms forbid republishing them/);
   assert.match(withFashion, /Fashion Product Images \(Small\) by Param Aggarwal on Kaggle \(doi:10\.34740\/KAGGLE\/DS\/175990\), collected from myntra\.com/);
   assert.match(withFashion, /Fashion product images searches a public dataset credited below/);
   assert.match(withFashion, /Fashion product images covers S05, S06, S11\./);

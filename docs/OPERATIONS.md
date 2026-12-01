@@ -500,8 +500,10 @@ uses Param Aggarwal (2019), *Fashion Product Images (Small)*, Kaggle,
 ([listing](https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small)).
 According to the dataset's Kaggle provenance, the product data and photos were
 collected from myntra.com, whose terms do not permit republishing its images.
-Kaggle labels the dataset MIT; until 2024 the listing read "Data files ©
-Original Authors". That label is the uploader's declaration, has not been
+Kaggle has labeled the dataset MIT since September 2024. Before that, its
+listings read "Unknown" (the full dataset, 2022) and then "Data files © Original
+Authors" (2023 to August 2024), and the label changed without a new data
+version. That label is the uploader's declaration, has not been
 verified and may not cover the photographs. Photos, product names and brand
 names belong to their owners; crediting the source does not clear rights, and
 the demo is not affiliated with or endorsed by Kaggle, the uploader, Myntra or

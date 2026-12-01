@@ -47,10 +47,13 @@ Multimodal retrieval is available on the Zava demo store and the fashion product
   <https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small>
 - **Origin:** According to the dataset's Kaggle provenance, the product data and photos
   were collected from the Indian fashion retailer myntra.com. Product photos, product
-  names and brand names belong to Myntra, the brands, or their respective owners.
-- **License:** Kaggle currently labels the dataset MIT. Until mid-2024 the same listing read
-  "Data files © Original Authors". The label is the uploader's declaration; Microsoft has not
-  verified it, and it may not cover the photographs. Crediting the source does not clear rights.
+  names and brand names belong to Myntra, the brands, or their respective owners. Myntra's
+  Terms of Use forbid copying or republishing images from its site.
+- **License:** Kaggle has labeled the dataset MIT since September 2024. Before that, its
+  listings read "Unknown" (the full dataset, 2022) and then "Data files © Original Authors"
+  (2023 to August 2024). The label changed without a new data version. It is the uploader's
+  declaration; Microsoft has not verified it, and it may not cover the photographs. Crediting
+  the source does not clear rights.
 - **What this demo uses:** a 3,000-product subset of `styles.csv`. Labels are shown as
   published; no price, popularity or inventory data is added. The photos are used only to
   compute image vectors: the operator uploads resized copies to their own private Blob

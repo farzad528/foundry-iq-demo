@@ -3883,13 +3883,13 @@
    "short": "Fashion product images",
    "group": "Retail",
    "blurb": "A 3,000-product subset of the Fashion Product Images (Small) dataset: products with gender, category, colour, season, year and usage labels, searchable by what their photos look like.",
-   "aboutNote": "Products and photos: Fashion Product Images (Small) by Param Aggarwal on Kaggle (doi:10.34740/KAGGLE/DS/175990), collected from myntra.com. Labeled MIT on Kaggle; not verified. Photos and brand names belong to their owners, and Microsoft is not affiliated with or endorsed by them. The photos are used only for image search and are not shown in this demo. Labels are shown as published; no price, popularity or inventory signal is added. To request removal of an item, open an issue at github.com/farzad528/foundry-iq-demo/issues.",
+   "aboutNote": "Products and photos: Fashion Product Images (Small) by Param Aggarwal on Kaggle (doi:10.34740/KAGGLE/DS/175990), collected from myntra.com, whose Terms of Use forbid republishing its images. Kaggle has labeled it MIT since September 2024; before that its listings read \"Unknown\" (the full dataset, 2022) and then \"Data files © Original Authors\" (2023 to August 2024), with no new data version. The label is not verified. Photos and brand names belong to their owners, and Microsoft is not affiliated with or endorsed by them. The photos are used only for image search and are not shown in this demo. Labels are shown as published; no price, popularity or inventory signal is added. To request removal of an item, open an issue at github.com/farzad528/foundry-iq-demo/issues.",
    "sources": [
     {
      "agency": "Kaggle (Param Aggarwal)",
      "name": "Fashion Product Images (Small)",
      "url": "https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small",
-     "license": "MIT as labeled on Kaggle (was \"Data files © Original Authors\" until 2024); not independently verified; photos from myntra.com, rights belong to their owners. 3,000-product subset; photos are not shown. doi:10.34740/KAGGLE/DS/175990"
+     "license": "MIT as labeled on Kaggle since Sep 2024 (previously \"Unknown\", then \"Data files © Original Authors\"; no new data version); not independently verified; photos from myntra.com, whose terms forbid republishing them; rights belong to their owners. 3,000-product subset; photos are not shown. doi:10.34740/KAGGLE/DS/175990"
     }
    ],
    "languages": [
