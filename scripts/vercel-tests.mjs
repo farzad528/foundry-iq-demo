@@ -909,12 +909,12 @@ function industryHarness({ enabled = ['healthcare', 'retail'], handler = industr
 const catalogFor = async (app, query = '', patch = {}) => app.handle('scenarios', new Request(`${ORIGIN}/api/scenarios${query}`), env(patch));
 const industryBody = (scenarioId, patch = {}) => ({ industry: 'healthcare', scenarioId, mode: 'live', query: 'kidney dosing for metformin', ...patch });
 
-test('every shipped dataset and document language offers S07 recorded examples', async () => {
+test('every shipped dataset and document language that offers S07 has recorded examples', async () => {
   const recorded = JSON.parse(readFileSync(new URL('../config/studio-recorded.json', import.meta.url), 'utf8'));
   const enabled = industryCatalog.industries.map(item => item.id);
   const { app, calls } = industryHarness({ enabled, recorded });
   const destinations = [...['en', 'fr', 'es', 'de', 'ja'].map(language => `?language=${language}`),
-    ...enabled.map(industry => `?industry=${industry}`)];
+    ...industryCatalog.industries.filter(item => !item.scenarios || item.scenarios.includes('S07')).map(item => `?industry=${item.id}`)];
   for (const destination of destinations) {
     const response = await catalogFor(app, destination, { LIVE_ENABLED: 'false' });
     assert.equal(response.status, 200, destination);
