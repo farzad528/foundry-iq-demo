@@ -24,12 +24,80 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
   const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
   const errors = [];
-  let runs = 0;
-  page.on('request', request => { if (new URL(request.url()).pathname === '/api/demo/run') runs++; });
+  let runs = 0, prepares = 0;
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/demo/run') runs++;
+    if (path === '/api/demo/prepare') prepares++;
+  });
   page.on('pageerror', error => errors.push(error.message));
   try {
+    const catalog = await (await page.request.get(serverEnv.PUBLIC_ORIGIN + '/api/scenarios')).json();
+    const agentic = catalog.scenarios.find(item => item.id === 'S07');
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'canShare', { value: () => true });
+      Object.defineProperty(navigator, 'share', { value: async data => { document.documentElement.dataset.shared = data.url; } });
+    });
     await page.goto(serverEnv.PUBLIC_ORIGIN);
     await page.waitForFunction(() => document.querySelector('#scenario').options.length === 11);
+    assert.equal(await page.locator('#scenario').inputValue(), 'S07');
+    assert.equal(await page.locator('#scenario option').first().getAttribute('value'), 'S01', 'catalog order stays unchanged');
+    assert.equal(await page.locator('#demo-title').textContent(), 'Agentic search');
+    assert.equal(await page.locator('#query').inputValue(), agentic.sampleQuery);
+    assert.equal(await page.locator('input[name="document-language"][value="en"]').isChecked(), true);
+    assert.equal(await page.locator('#mode').inputValue(), 'sample');
+    assert.match(await page.locator('#mode-help').textContent(), /Recorded Live responses captured/);
+    assert.equal(await page.locator('#results').isVisible(), false);
+    await page.locator('#query').click();
+    assert.deepEqual(await page.locator('#query-suggestions [role=option]').allTextContents(), agentic.demoPresets.map(preset => preset.label));
+    await page.locator('#query').press('Escape');
+    await page.locator('#share').click();
+    assert.equal(await page.locator('html').getAttribute('data-shared'), 'https://aka.ms/foundryiq-demo');
+
+    for (const id of ['S01', 'S08']) {
+      const link = `${serverEnv.PUBLIC_ORIGIN}/?scenario=${id}`;
+      await page.goto(link);
+      await page.waitForFunction(expected => document.querySelector('#scenario').value === expected, id);
+      assert.equal(await page.locator('#demo-title').textContent(), catalog.scenarios.find(item => item.id === id).title);
+      await page.locator('#share').click();
+      assert.equal(await page.locator('html').getAttribute('data-shared'), link);
+    }
+
+    // The public build omits industries; supply catalogs to exercise the actual switch and missing-S07 fallback.
+    const industries = [{ id: 'zava', label: 'Zava' }, { id: 'healthcare', label: 'Healthcare' }, { id: 'retail', label: 'Retail' }];
+    const healthcareQuery = 'Which sources discuss kidney dosing?';
+    await page.route('**/api/scenarios*', route => {
+      const id = new URL(route.request().url()).searchParams.get('industry') || 'zava';
+      const scenarios = catalog.scenarios.flatMap(scenario => {
+        if (scenario.id !== 'S07') return [scenario];
+        if (id === 'retail') return [];
+        return [id === 'healthcare' ? { ...scenario, sampleQuery: healthcareQuery,
+          liveAvailable: true, live: { available: true, status: 'actual_retrieval_verified' },
+          demoPresets: [{ query: healthcareQuery, label: healthcareQuery }] } : scenario];
+      });
+      return route.fulfill({ json: { ...catalog, defaultMode: id === 'healthcare' ? 'live' : 'sample',
+        industry: industries.find(item => item.id === id), industries, scenarios } });
+    });
+    await page.reload();
+    await page.selectOption('#industry', 'healthcare');
+    await page.waitForFunction(query => document.querySelector('#query').value === query, healthcareQuery);
+    assert.equal(await page.locator('#scenario').inputValue(), 'S07');
+    assert.equal(await page.locator('#mode').inputValue(), 'live');
+    await page.locator('#share').click();
+    assert.equal(await page.locator('html').getAttribute('data-shared'), `${serverEnv.PUBLIC_ORIGIN}/?industry=healthcare`);
+    await page.selectOption('#scenario', 'S03');
+    await page.locator('#reset').click();
+    assert.equal(await page.locator('#scenario').inputValue(), 'S07');
+    assert.equal(await page.locator('#query').inputValue(), '');
+    await page.selectOption('#industry', 'retail');
+    await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Industry changed to Retail'));
+    assert.equal(await page.locator('#scenario').inputValue(), 'S01', 'fall back to the catalog’s first scenario when S07 is absent');
+    assert.equal(runs, 0, 'landing, deep links, switching and reset do not run a query');
+    assert.equal(prepares, 0, 'no search preparation runs automatically');
+    await page.unroute('**/api/scenarios*');
+    await page.goto(serverEnv.PUBLIC_ORIGIN);
+    await page.waitForFunction(() => document.querySelector('#scenario').value === 'S07');
+
     assert.equal(await page.locator('#count').inputValue(), '10');
     assert.equal(await page.locator('header.topbar').count(), 1);
     assert.equal(await page.locator('aside').count(), 0);
@@ -58,7 +126,6 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await selector.evaluate(el => getComputedStyle(el, '::after').transitionDuration), '0s');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    const catalog = await (await page.request.get(serverEnv.PUBLIC_ORIGIN + '/api/scenarios')).json();
     for (let i = 1; i <= 11; i++) {
       const id = `S${String(i).padStart(2, '0')}`;
       await page.selectOption('#scenario', id);
@@ -190,7 +257,7 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     // Recorded Sample was captured with 10 results per arm and replays 5 or 10.
     await page.selectOption('#count', '5');
     await page.locator('#reset').click();
-    assert.equal(await page.locator('#scenario').inputValue(), 'S11');
+    assert.equal(await page.locator('#scenario').inputValue(), 'S07');
     assert.equal(await page.locator('#count').inputValue(), '5');
     assert.equal(await page.locator('#query').inputValue(), '');
     assert.equal(await page.locator('#results').isVisible(), false);
@@ -271,6 +338,8 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
       await page.locator('#query').press('Escape');
       await page.locator('#reset').click();
       assert.equal(await page.locator(`input[name="document-language"][value="${language}"]`).isChecked(), true);
+      assert.equal(await page.locator('#scenario').inputValue(), 'S07');
+      assert.equal(await page.locator('#demo-title').textContent(), localized.scenarios.find(item => item.id === 'S07').title);
       assert.equal(await page.locator('#count').inputValue(), '5');
       assert.equal(await page.locator('#query').inputValue(), '');
       assert.equal(await page.locator('#results').isVisible(), false);
@@ -336,6 +405,8 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     assert.equal(submitted.imageInput.base64, bundled.toString('base64'));
     assert.equal(submitted.query, 'Image-only reference search');
     await page.locator('#reset').click();
+    await page.selectOption('#scenario', 'S11');
+    await page.locator('#query').fill('');
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB1sAAAAASUVORK5CYII=', 'base64');
     await page.locator('#file').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: image });
     await page.waitForFunction(() => document.querySelector('#status').textContent.includes('ephemeral'));
@@ -386,6 +457,7 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     assert.equal(await page.locator('#results').isVisible(), false);
     await page.locator('#reset').click();
     assert.equal(await page.locator('#file-preview').isVisible(), false);
+    await page.selectOption('#scenario', 'S11');
     await page.route('**/samples/zava-hat-red.png', async route => {
       const response = await route.fetch();
       await new Promise(resolve => setTimeout(resolve, 300));

@@ -909,6 +909,24 @@ function industryHarness({ enabled = ['healthcare', 'retail'], handler = industr
 const catalogFor = async (app, query = '', patch = {}) => app.handle('scenarios', new Request(`${ORIGIN}/api/scenarios${query}`), env(patch));
 const industryBody = (scenarioId, patch = {}) => ({ industry: 'healthcare', scenarioId, mode: 'live', query: 'kidney dosing for metformin', ...patch });
 
+test('every shipped dataset and document language offers S07 recorded examples', async () => {
+  const recorded = JSON.parse(readFileSync(new URL('../config/studio-recorded.json', import.meta.url), 'utf8'));
+  const enabled = industryCatalog.industries.map(item => item.id);
+  const { app, calls } = industryHarness({ enabled, recorded });
+  const destinations = [...['en', 'fr', 'es', 'de', 'ja'].map(language => `?language=${language}`),
+    ...enabled.map(industry => `?industry=${industry}`)];
+  for (const destination of destinations) {
+    const response = await catalogFor(app, destination, { LIVE_ENABLED: 'false' });
+    assert.equal(response.status, 200, destination);
+    const { scenarios } = await response.json();
+    const agentic = scenarios.find(item => item.id === 'S07');
+    assert.ok(agentic?.sample?.recorded, destination);
+    assert.equal(agentic.demoPresets.length, 4, destination);
+    assert.ok(agentic.demoPresets.every(preset => agentic.sample.curatedQueries.includes(preset.query)), destination);
+  }
+  assert.equal(calls.length, 0);
+});
+
 test('industries are off by default; when built in, each lists only its applicable English scenarios and Zava is unchanged', async () => {
   const off = harness().app;
   assert.equal((await (await catalogFor(off)).json()).industries, undefined);
