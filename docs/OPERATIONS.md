@@ -448,7 +448,7 @@ the default scoring parameters, and S10 searches the first example's PDF).
 **Build inputs and checks.**
 
 ```powershell
-$env:STUDIO_INDUSTRIES = 'retail,financial,healthcare,manufacturing,energy,fashion'
+$env:STUDIO_INDUSTRIES = 'retail,financial,healthcare,manufacturing,energy'
 $env:STUDIO_PRIVATE_INDUSTRIES = '<private>\industry-bindings.json'
 # STUDIO_PRIVATE_ATTESTATIONS must also attest the five industry indexes.
 npm run build
