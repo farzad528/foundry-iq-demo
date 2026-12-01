@@ -1636,27 +1636,40 @@ test('Git builds use the same headers, routes and Functions as manual deployment
   assert.equal(scripts['vercel-build'] ?? scripts['now-build'], undefined);
 });
 
-test('only the Vercel production domain redirects, permanently, to the same path on Azure App Service', () => {
+test('only the Vercel production domain redirects, permanently, to the same path on Azure App Service, root included', () => {
   const { redirects } = rootVercelConfig();
-  // Vercel applies the first matching redirect; ":path*" captures the rest of the path and the query string passes through.
-  const resolve = (host, path) => {
+  // Vercel's compiled form of each source (@vercel/routing-utils sourceToRegex, the library Vercel's builder uses). A new
+  // source needs its compiled pattern here. "/:path*" is kept to show why it was replaced: it never matches "/".
+  const COMPILED = {
+    '/agents': /^\/agents$/, '/knowledge': /^\/knowledge$/, '/playground': /^\/playground$/,
+    '/:path(.*)': /^(?:\/(.*))$/, '/:path*': /^(?:\/((?:[^/]+?)(?:\/(?:[^/]+?))*))?$/,
+  };
+  assert.equal(COMPILED['/:path*'].test('/'), false, 'Vercel compiles /:path* without the root, which kept serving the Vercel app');
+  // First match wins; a relative Location is followed on the same host. The query string passes through on each hop.
+  const resolve = (host, path, hops = []) => {
     for (const rule of redirects) {
       if (rule.has && !rule.has.every(condition => condition.type === 'host' && condition.value === host)) continue;
-      const match = rule.source === '/:path*' ? /^\/(.*)$/.exec(path) : path === rule.source ? [] : null;
-      if (match) return { status: rule.permanent ? 308 : 307, location: rule.destination.replace('/:path*', `/${match[1] ?? ''}`) };
+      assert.ok(COMPILED[rule.source], `add Vercel's compiled pattern for ${rule.source}`);
+      const match = COMPILED[rule.source].exec(path);
+      if (!match) continue;
+      const location = rule.destination.replace('/:path', `/${match[1] ?? ''}`);
+      hops.push({ status: rule.permanent ? 308 : 307, location });
+      return location.startsWith('/') && hops.length < 5 ? resolve(host, location, hops) : hops;
     }
-    return null;
+    return hops;
   };
   assert.equal(AZURE_APP_ORIGIN, 'https://foundry-iq-demo-studio.azurewebsites.net');
-  for (const [path, location] of [['/', `${AZURE_APP_ORIGIN}/`], ['/about', `${AZURE_APP_ORIGIN}/about`],
+  for (const [path, location] of [['/', `${AZURE_APP_ORIGIN}/`], ['/about', `${AZURE_APP_ORIGIN}/about`], ['/index.html', `${AZURE_APP_ORIGIN}/index.html`],
     ['/api/demo/run', `${AZURE_APP_ORIGIN}/api/demo/run`], ['/samples/zava-manual.pdf', `${AZURE_APP_ORIGIN}/samples/zava-manual.pdf`]]) {
-    assert.deepEqual(resolve(VERCEL_PRODUCTION_HOST, path), { status: 308, location }, path);
+    assert.deepEqual(resolve(VERCEL_PRODUCTION_HOST, path), [{ status: 308, location }], path);
   }
-  assert.deepEqual(resolve(VERCEL_PRODUCTION_HOST, '/agents'), { status: 308, location: '/' }, 'retired paths still land on the demo first');
+  assert.deepEqual(resolve(VERCEL_PRODUCTION_HOST, '/agents'), [{ status: 308, location: '/' }, { status: 308, location: `${AZURE_APP_ORIGIN}/` }],
+    'retired paths land on the demo root, which then moves to Azure');
   for (const host of ['foundry-iq-demo-studio-git-branch-farzad528.vercel.app', 'foundry-iq-demo-studio-abc123.vercel.app', 'localhost:3000']) {
-    assert.equal(resolve(host, '/about'), null, `${host} keeps serving the build`);
+    assert.deepEqual(resolve(host, '/'), [], `${host} keeps serving the build`);
+    assert.deepEqual(resolve(host, '/agents'), [{ status: 308, location: '/' }]);
   }
-  assert.equal(redirects.at(-1).source, '/:path*', 'the catch-all redirect comes last');
+  assert.equal(redirects.at(-1).source, '/:path(.*)', 'the catch-all redirect comes last');
 });
 
 test('the private build bundle round-trips, stays under the Vercel limit and is validated before use', () => {

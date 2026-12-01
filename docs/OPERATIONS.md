@@ -104,11 +104,13 @@ npm run test:browser             # builds, then drives the local app in headless
 repository with `main` as its production branch, so merging to `main` deploys to https://foundry-iq-demo-studio.vercel.app/.
 `main` is protected (locked, with a required code-owner review), so the merge is the owner's approval.
 
-**The Vercel production domain redirects to Azure App Service.** Every request to `foundry-iq-demo-studio.vercel.app`
-gets a permanent 308 redirect to the same path and query on https://foundry-iq-demo-studio.azurewebsites.net, so
-existing links (including `aka.ms/foundryiq-demo`) keep working. The rule is host-scoped in the generated `vercel.json`
+**The Vercel production domain redirects to Azure App Service.** Every request to `foundry-iq-demo-studio.vercel.app`,
+the root included, gets a permanent 308 redirect to the same path and query on https://foundry-iq-demo-studio.azurewebsites.net,
+so existing links (including `aka.ms/foundryiq-demo`) keep working. The rule is host-scoped in the generated `vercel.json`
 (`VERCEL_PRODUCTION_HOST`, `AZURE_APP_ORIGIN` in `scripts/build-vercel.mjs`): preview and deployment URLs still serve
-the build. To undo it, remove that rule, regenerate `vercel.json` and merge.
+the build. Its source is `/:path(.*)`; don't change it to `/:path*`, which Vercel compiles to a pattern that skips `/`
+(the root then kept serving the Vercel app). Retired paths such as `/agents` redirect to `/` first, then to Azure. To
+undo the cutover, remove that rule, regenerate `vercel.json` and merge.
 
 - Vercel runs `npm ci`, then `npm run build:vercel` (the `buildCommand` in `vercel.json`). `scripts/vercel-build.mjs`
   unpacks the Production Secret `STUDIO_PRIVATE_BUNDLE` into a temporary directory outside the checkout, runs
