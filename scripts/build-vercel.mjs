@@ -343,9 +343,10 @@ export function vercelConfig({ outputDirectory, serverFiles, git = false }) {
     functions: { 'api/**/*.mjs': { maxDuration: 60, includeFiles: serverFiles } },
     rewrites: [{ source: '/healthz', destination: '/api/health' }, { source: '/about', destination: '/about.html' }],
     // The first matching redirect wins: retired page paths still land on the demo, then every path on the production
-    // domain moves to Azure with a 308 (Vercel passes the query string through).
+    // domain, the root included, moves to Azure with a 308 (Vercel passes the query string through). The catch-all uses
+    // "(.*)": Vercel compiles "/:path*" to a pattern that matches every path except "/", so the root kept serving Vercel.
     redirects: [...['/agents', '/knowledge', '/playground'].map(source => ({ source, destination: '/', permanent: true })),
-      { source: '/:path*', has: [{ type: 'host', value: VERCEL_PRODUCTION_HOST }], destination: `${AZURE_APP_ORIGIN}/:path*`, permanent: true }],
+      { source: '/:path(.*)', has: [{ type: 'host', value: VERCEL_PRODUCTION_HOST }], destination: `${AZURE_APP_ORIGIN}/:path`, permanent: true }],
     headers: [{ source: '/(.*)', headers: [
       { key: 'X-Content-Type-Options', value: 'nosniff' }, { key: 'Referrer-Policy', value: 'no-referrer' },
       { key: 'X-Frame-Options', value: 'DENY' }, { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },

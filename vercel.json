@@ -37,14 +37,14 @@
       "permanent": true
     },
     {
-      "source": "/:path*",
+      "source": "/:path(.*)",
       "has": [
         {
           "type": "host",
           "value": "foundry-iq-demo-studio.vercel.app"
         }
       ],
-      "destination": "https://foundry-iq-demo-studio.azurewebsites.net/:path*",
+      "destination": "https://foundry-iq-demo-studio.azurewebsites.net/:path",
       "permanent": true
     }
   ],
