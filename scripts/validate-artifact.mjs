@@ -32,6 +32,8 @@ assert.deepEqual(files(dir, 'api').sort(), ['api/demo/prepare.mjs', 'api/demo/ru
 // Public output: static files only, no server modules, private data, source archives or inline scripts.
 const publicFiles = files(join(dir, 'public'));
 assert.ok(publicFiles.every(path => !/^(?:server|lib|config)\/|\.zip$|private|attestation/i.test(path)), 'public/ contains server-only files');
+// Industry product photos are never bundled (their rights aren't cleared).
+assert.ok(publicFiles.every(path => !path.startsWith('datasets/')), 'public/ contains industry dataset files');
 for (const page of publicFiles.filter(path => path.endsWith('.html'))) {
   const html = readFileSync(join(dir, 'public', page), 'utf8');
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)|\son[a-z]+=|javascript:/i, `${page} has an inline script or handler`);

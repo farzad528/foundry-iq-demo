@@ -38,8 +38,33 @@ _Unedited screenshots of the deployed Studio, taken on 2026-12-01: agentic searc
 | Healthcare & life sciences — FDA drug labels, ICD-10-CM coding guidelines | English |
 | Manufacturing — OSHA injury reports and standards, NIST operational technology guidance | English |
 | Energy & utilities — DOE grid incident reports, FERC orders, EIA analysis | English |
+| Retail · Fashion product images — a 3,000-product subset of the Kaggle Fashion Product Images (Small) catalog | English |
 
-Multimodal retrieval is available on the Zava demo store only. In French, Spanish, Japanese and German, the Zava graph scenarios use the English graph. Sources and licenses are listed under [Data sources](https://foundry-iq-demo-studio.azurewebsites.net/about#data-sources).
+Multimodal retrieval is available on the Zava demo store and the fashion product images demo; the fashion demo covers filtered search, scoring profiles and multimodal retrieval only. In French, Spanish, Japanese and German, the Zava graph scenarios use the English graph. Sources and licenses are listed under [Data sources](https://foundry-iq-demo-studio.azurewebsites.net/about#data-sources).
+
+### Retail · Fashion product images
+
+- **Dataset:** Param Aggarwal (2019). *Fashion Product Images (Small)* [Dataset]. Kaggle.
+  https://doi.org/10.34740/KAGGLE/DS/175990 ·
+  <https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-small>
+- **Origin:** According to the dataset's Kaggle provenance, the product data and photos
+  were collected from the Indian fashion retailer myntra.com. Product photos, product
+  names and brand names belong to Myntra, the brands, or their respective owners. Myntra's
+  Terms of Use forbid copying or republishing images from its site.
+- **License:** Kaggle has labeled the dataset MIT since September 2024. Before that, its
+  listings read "Unknown" (the full dataset, 2022) and then "Data files © Original Authors"
+  (2023 to August 2024). The label changed without a new data version. It is the uploader's
+  declaration; Microsoft has not verified it, and it may not cover the photographs. Crediting
+  the source does not clear rights.
+- **What this demo uses:** a 3,000-product subset of `styles.csv`. Labels are shown as
+  published; no price, popularity or inventory data is added. The photos are used only to
+  compute image vectors: the operator uploads resized copies to their own private Blob
+  storage at prepare time. No photo is stored in this repository or shown in the app
+  (see the [dataset rights note](docs/OPERATIONS.md#product-image-industries-s11-and-the-fashion-product-images-dataset)).
+- **No affiliation:** This demo is not affiliated with or endorsed by Kaggle, Param Aggarwal,
+  Myntra or any brand shown.
+- **Removal:** To request removal of an item, open an issue at
+  <https://github.com/farzad528/foundry-iq-demo/issues>.
 
 ## Getting started
 
