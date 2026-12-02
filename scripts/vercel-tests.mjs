@@ -2084,3 +2084,22 @@ test('builds ship only Zava and enabled-industry recordings and evidence notes',
   assert.deepEqual(Object.keys(shippedRecordings({ entries: data.entries }, catalog, []).entries), ['en|S01|drill', 'fr|S02|q']);
   assert.equal('highlights' in shippedRecordings({ entries: {} }, catalog, []), false);
 });
+
+test('recording filters match the committed recording and evidence-note key format', () => {
+  const ids = industryCatalog.industries.map(industry => industry.id);
+  const industryOf = key => (ids.includes(key.split('|')[0]) ? key.split('|')[0] : 'zava');
+  for (const file of ['studio-recorded.json', 'studio-notes.json']) {
+    const data = JSON.parse(readFileSync(new URL(`../config/${file}`, import.meta.url), 'utf8'));
+    for (const map of ['entries', 'highlights'].filter(name => data[name])) {
+      const keys = Object.keys(data[map]);
+      const zava = keys.filter(key => industryOf(key) === 'zava');
+      assert.ok(zava.length > 0 && zava.length < keys.length, `${file} ${map} holds Zava and industry keys`);
+      // Zava keys start with a language code; anything else would be an industry key the filter failed to recognize.
+      assert.ok(zava.every(key => /^[a-z]{2}\|S\d{2}\|/.test(key)), `${file} ${map} has unrecognized keys`);
+      assert.deepEqual(Object.keys(shippedRecordings(data, industryCatalog, [])[map]), zava);
+      assert.deepEqual(Object.keys(shippedRecordings(data, industryCatalog, ids)[map]), keys);
+      assert.deepEqual(Object.keys(shippedRecordings(data, industryCatalog, ['retail'])[map]),
+        keys.filter(key => ['zava', 'retail'].includes(industryOf(key))));
+    }
+  }
+});

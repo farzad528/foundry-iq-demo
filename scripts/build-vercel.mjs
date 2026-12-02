@@ -383,8 +383,10 @@ export function vercelConfig({ outputDirectory, serverFiles, git = false }) {
 }
 
 /**
- * Recordings or evidence notes with only what this build can replay: Zava plus enabled industries. Industry keys start
- * with "industry|"; disabled industries' recordings are most of the recorded file and would only cost server memory.
+ * Recordings or evidence notes with only what this build can replay: Zava plus enabled industries. Keys match
+ * recordKey in lib/vercel-app.mjs: "<industry id>|<language>|<scenario>|<query>" for industries and
+ * "<language>|<scenario>|<query>" for Zava. Disabled industries' recordings are most of the recorded file and would
+ * only cost server memory.
  */
 export function shippedRecordings(data, catalog, enabledIndustries) {
   const ids = new Set(catalog.industries.map(item => item.id));
