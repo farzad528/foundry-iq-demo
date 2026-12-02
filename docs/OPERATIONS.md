@@ -108,8 +108,15 @@ npm run test:browser             # builds, then drives the local app in headless
   part of CI.
 - `npm run validate` checks the built artifact: layout, the CSP and security headers, public-output hygiene and a
   recorded Sample served through the local server.
-- CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, `npm run build` and `npm run validate` on every push and
-  pull request with the Node version from `.nvmrc`. It uses no secrets, makes no Azure calls and never deploys.
+- CI (`.github/workflows/ci.yml`) runs on every pull request (including forks), every push to `main` and on demand
+  (**Run workflow**), with the Node version from `.nvmrc`. Two parallel jobs build the public Sample-only app: one runs
+  `npm test`, `npm run build` and `npm run validate`; the other installs Chromium and runs
+  `scripts/studio-browser-tests.mjs` with one test at a time. A newer commit cancels an older pull request run; `main`
+  runs always finish. CI uses no secrets, makes no Azure or Live Search calls and never deploys; Live checks stay manual.
+- With `BROWSER_ARTIFACTS_DIR` set, the browser suite (through `scripts/browser-harness.mjs`) keeps a Playwright trace
+  and a final full-page screenshot for each failing test. CI uploads them with a JUnit report as the
+  `browser-failures-<attempt>` artifact; open a trace with `npx playwright show-trace trace.zip`. Locally:
+  `npm run build`, then `BROWSER_ARTIFACTS_DIR=test-results/browser node --test scripts/studio-browser-tests.mjs`.
 
 ## Build and deploy
 

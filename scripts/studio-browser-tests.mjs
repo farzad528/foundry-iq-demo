@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser-harness.mjs';
 import { createLocalServer } from './serve.mjs';
 import { story } from '../assets/studio-guide.mjs';
 
@@ -22,7 +22,7 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const serverEnv = { PUBLIC_ORIGIN: `http://127.0.0.1:${server.address().port}` };
-  const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+  const browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
   page.setDefaultTimeout(15000);
   const errors = [];
@@ -531,7 +531,7 @@ test('every public preset shows the reviewed answer, verdict and legends', { tim
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+  const browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(15000);
   try {
@@ -581,7 +581,7 @@ test('graph explorers keep the full returned data, trap focus and support mouse 
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+  const browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, hasTouch: true });
   page.setDefaultTimeout(15000);
   const errors = [];
