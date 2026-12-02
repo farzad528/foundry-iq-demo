@@ -85,10 +85,23 @@
           </div>
           <div class="selector" id="scenario-selector">
             <img src="/assets/foundry.svg" alt="" width="25" height="25">
-            <div><label for="scenario">Foundry IQ Demos</label><select id="scenario"></select></div>
+            <div><label for="scenario">Retrieval challenge</label><select id="scenario"></select></div>
           </div>
         </div>
       </div>
+      <details class="feature-guide" id="feature-guide" open>
+        <summary>What this feature helps with</summary>
+        <dl id="feature-lines"></dl>
+      </details>
+      <section class="story" id="story" aria-labelledby="story-title" hidden>
+        <div class="story-head"><h2 id="story-title">Tough question</h2><button class="subtle" id="story-toggle" type="button" aria-expanded="false" aria-controls="story-body">Start guided story</button></div>
+        <div id="story-body" hidden>
+          <p>What should I tell a customer whose DCD796 battery died after seven weeks?</p>
+          <p class="meta">Three separate comparisons: find the policy, trace the recall, then verify the model’s manual. Run each question to see its evidence.</p>
+          <ol id="story-steps"></ol>
+          <p id="story-focus" aria-live="polite"></p>
+        </div>
+      </section>
       <form id="search-form" class="search-card">
         <div class="search-head"><label class="search-label" for="query">Search</label><p class="search-help" id="search-help">Ask a question or pick an example, then select Search to compare BEFORE and AFTER. Press <kbd>/</kbd> to focus.</p></div>
         <div class="search-row">

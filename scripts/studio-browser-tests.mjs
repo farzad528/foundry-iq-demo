@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { createLocalServer } from './serve.mjs';
+import { story } from '../assets/studio-guide.mjs';
 
 // Runs against the built public app (npm run build without private bindings): recorded Zava Sample in five languages, Live off.
 // Every example list shows the scenario's curated presets.
@@ -23,6 +24,7 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
   const serverEnv = { PUBLIC_ORIGIN: `http://127.0.0.1:${server.address().port}` };
   const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
+  page.setDefaultTimeout(15000);
   const errors = [];
   let runs = 0, prepares = 0;
   page.on('request', request => {
@@ -38,10 +40,11 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
       Object.defineProperty(navigator, 'canShare', { value: () => true });
       Object.defineProperty(navigator, 'share', { value: async data => { document.documentElement.dataset.shared = data.url; } });
     });
-    await page.goto(serverEnv.PUBLIC_ORIGIN);
+    await page.goto(serverEnv.PUBLIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.querySelector('#scenario').options.length === 11);
     assert.equal(await page.locator('#scenario').inputValue(), 'S07');
-    assert.equal(await page.locator('#scenario option').first().getAttribute('value'), 'S01', 'catalog order stays unchanged');
+    assert.equal(await page.locator('#scenario optgroup').first().getAttribute('label'), 'Answer a question with several parts');
+    assert.deepEqual(await page.locator('#scenario optgroup').last().locator('option').evaluateAll(options => options.map(o => o.value)), ['S01', 'S02', 'S03']);
     assert.equal(await page.locator('#demo-title').textContent(), 'Agentic search');
     assert.equal(await page.locator('#query').inputValue(), agentic.sampleQuery);
     assert.equal(await page.locator('input[name="document-language"][value="en"]').isChecked(), true);
@@ -53,10 +56,26 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     await page.locator('#query').press('Escape');
     await page.locator('#share').click();
     assert.equal(await page.locator('html').getAttribute('data-shared'), 'https://aka.ms/foundryiq-demo');
+    assert.equal(await page.locator('#feature-lines dt').count(), 4);
+    await page.locator('#feature-guide summary').click();
+    assert.equal(await page.locator('#feature-lines').isVisible(), false);
+    await page.locator('#feature-guide summary').click();
+    await page.locator('#story-toggle').click();
+    for (const [index, step] of story.entries()) {
+      await page.locator('#story-steps button').nth(index).click();
+      assert.equal(await page.locator('#scenario').inputValue(), step.id);
+      assert.equal(await page.locator('#query').inputValue(), step.query);
+      assert.equal(await page.locator('#mode').inputValue(), 'sample');
+      assert.equal(await page.locator('#story-steps [aria-current=step]').textContent(), step.label);
+      assert.match(await page.locator('#status').textContent(), /Select Search to compare/);
+    }
+    await page.locator('#story-toggle').click();
+    assert.equal(await page.locator('#story-body').isVisible(), false);
+    assert.equal(runs, 0, 'the full story remains click-to-search');
 
     for (const id of ['S01', 'S08']) {
       const link = `${serverEnv.PUBLIC_ORIGIN}/?scenario=${id}`;
-      await page.goto(link);
+      await page.goto(link, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(expected => document.querySelector('#scenario').value === expected, id);
       assert.equal(await page.locator('#demo-title').textContent(), catalog.scenarios.find(item => item.id === id).title);
       await page.locator('#share').click();
@@ -78,11 +97,12 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
       return route.fulfill({ json: { ...catalog, defaultMode: id === 'healthcare' ? 'live' : 'sample',
         industry: industries.find(item => item.id === id), industries, scenarios } });
     });
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await page.selectOption('#industry', 'healthcare');
     await page.waitForFunction(query => document.querySelector('#query').value === query, healthcareQuery);
     assert.equal(await page.locator('#scenario').inputValue(), 'S07');
     assert.equal(await page.locator('#mode').inputValue(), 'live');
+    assert.equal(await page.locator('#story').isVisible(), false);
     await page.locator('#share').click();
     assert.equal(await page.locator('html').getAttribute('data-shared'), `${serverEnv.PUBLIC_ORIGIN}/?industry=healthcare`);
     await page.selectOption('#scenario', 'S03');
@@ -95,7 +115,7 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     assert.equal(runs, 0, 'landing, deep links, switching and reset do not run a query');
     assert.equal(prepares, 0, 'no search preparation runs automatically');
     await page.unroute('**/api/scenarios*');
-    await page.goto(serverEnv.PUBLIC_ORIGIN);
+    await page.goto(serverEnv.PUBLIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.querySelector('#scenario').value === 'S07');
 
     assert.equal(await page.locator('#count').inputValue(), '10');
@@ -172,11 +192,26 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
       assert.equal(await page.locator('#status').getAttribute('class'), 'sr-only');
       assert.equal(await page.locator('#status').getAttribute('aria-live'), 'polite');
       assert.match(await page.locator('#results-title').textContent(), /Recorded Sample \(captured /);
-      assert.equal(await page.locator('#evidence-note strong').textContent(), 'What the model gets');
+      assert.equal(await page.locator('.result-guidance strong').textContent(), 'What to look for');
       assert.match(await page.locator('#evidence-note .note-label').textContent(), /^BEFORE: /);
+      assert.equal(await page.locator('#expected-answer-title').textContent(), 'Expected answer');
+      assert.equal(await page.locator('.highlight-legend').count(), 2);
+      if (id === 'S07') {
+        assert.match(await page.locator('.expected-summary').textContent(), /No automatic refund/);
+        assert.match(await page.locator('.rank-strip').textContent(), /BEFORE #2, #7.*AFTER #1, #2/);
+        assert.match(await page.locator('.evidence-verdict').textContent(), /#7 → #1/);
+        await page.locator('.expected-answer .citations a').first().click();
+        assert.ok(await page.locator('#enhanced-evidence-0').evaluate(el => el === document.activeElement));
+      }
       if (graphResponse) {
         const result = await (await graphResponse).json();
         const graph = page.locator('#enhanced .graph-statement');
+        assert.match(await page.locator('.expected-summary').textContent(), /CELL-B17.*LOT-2407-A and LOT-2407-B/);
+        await page.locator('.answer-path summary').click();
+        assert.equal(await page.locator('.answer-path li').count(), 12, 'both rows have a source for each of the six hops');
+        assert.equal(await page.locator('.answer-path li a').count(), 12);
+        assert.ok(await page.locator('.expected-answer').evaluate((el, selector) =>
+          Boolean(el.compareDocumentPosition(document.querySelector(selector)) & Node.DOCUMENT_POSITION_FOLLOWING), '#enhanced .graph-statement'));
         assert.equal(await graph.locator('.graph-rows, .graph-cited').count(), 0);
         assert.match(await graph.locator('.kg-caption').textContent(), /Drawn from the 2 rows Foundry IQ returned/);
         assert.match(await graph.locator('.kg > :last-child .kg-hint').textContent(), /^Hover to focus/);
@@ -192,6 +227,12 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
       }
       if (id === 'S09') {
         assert.equal(await page.locator('#enhanced .theme-list').count(), 1, 'S09 still offers a text list');
+        assert.match(await page.locator('.expected-summary').textContent(), /% of indexed passages/);
+        await page.getByRole('button', { name: 'View topic response in API log' }).click();
+        assert.equal(await page.locator('#apilog-tab-1').getAttribute('aria-selected'), 'true');
+        assert.ok(JSON.parse(await page.locator('#apilog pre[aria-label="Response 2 body"]').textContent()).value
+          .some(row => row.predicate === 'HasRootTopic'));
+        await page.keyboard.press('Escape');
       }
       assert.ok(await page.locator('#baseline .card').count() || await page.locator('#baseline .empty').count(), `S${i} baseline`);
       assert.ok(await page.locator('#enhanced .card').count() || await page.locator('#enhanced .empty').count(), `S${i} enhanced`);
@@ -359,7 +400,7 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
       catalog.scenarios.find(item => item.id === 'S11').liveAvailable = true;
       await route.fulfill({ response, json: catalog });
     });
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.querySelector('#scenario').options.length === 11);
     await page.selectOption('#scenario', 'S11');
     await page.locator('#settings-toggle').click();
@@ -478,9 +519,60 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
     assert.ok((await page.locator('#error').textContent()).includes('Invalid file signature'));
     assert.deepEqual(errors, []);
   } finally {
-    await browser.close();
     server.closeAllConnections();
     server.close();
+    await page.context().close();
+    await browser.close();
+  }
+});
+
+test('every public preset shows the reviewed answer, verdict and legends', { timeout: 180000 }, async () => {
+  const server = await createLocalServer({ env: {} });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(15000);
+  try {
+    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#scenario').options.length === 11);
+    let checked = 0;
+    for (const language of ['en', 'fr', 'es', 'de', 'ja']) {
+      if (language !== 'en') {
+        await chooseLanguage(page, language);
+        await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Document language changed to '));
+        assert.equal(await page.locator('#story').isVisible(), false);
+        await page.locator('#settings-toggle').click();
+        await page.selectOption('#mode', 'sample');
+        await page.locator('#settings-toggle').click();
+      }
+      const { scenarios } = await (await page.request.get(`${origin}/api/scenarios?language=${language}`)).json();
+      for (const { id, demoPresets } of scenarios) {
+        await page.selectOption('#scenario', id);
+        for (const [index, preset] of demoPresets.entries()) {
+          await page.locator('#query').click();
+          await page.locator('#query-suggestions [role=option]').nth(index).click();
+          const response = page.waitForResponse('**/api/demo/run');
+          await page.locator('#search').click();
+          const payload = await (await response).json();
+          await page.waitForFunction(() => document.querySelector('#status').textContent === 'Comparison complete.');
+          const label = `${language} ${id} ${preset.label}`;
+          assert.ok(payload.note?.expected, label);
+          assert.equal(await page.locator('.expected-answer').isVisible(), true, label);
+          assert.ok((await page.locator('.expected-summary').textContent()).trim(), label);
+          assert.match(await page.locator('.rank-strip').textContent(), /BEFORE .*AFTER /, label);
+          assert.equal(await page.locator('.highlight-legend:visible').count(), 2, label);
+          checked++;
+        }
+      }
+    }
+    assert.equal(checked, 220);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await page.context().close();
+    await browser.close();
   }
 });
 
@@ -491,12 +583,13 @@ test('graph explorers keep the full returned data, trap focus and support mouse 
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, hasTouch: true });
+  page.setDefaultTimeout(15000);
   const errors = [];
   let runs = 0;
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (new URL(request.url()).pathname === '/api/demo/run') runs++; });
   const open = async (id, type) => {
-    await page.goto(`${origin}/?scenario=${id}`);
+    await page.goto(`${origin}/?scenario=${id}`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(expected => document.querySelector('#scenario').value === expected, id);
     const response = page.waitForResponse('**/api/demo/run');
     await page.locator('#search').click();
@@ -628,8 +721,9 @@ test('graph explorers keep the full returned data, trap focus and support mouse 
     assert.doesNotMatch(await complete.dialog.locator('.tm-names').textContent(), /…/);
     assert.deepEqual(errors, []);
   } finally {
-    await browser.close();
     server.closeAllConnections();
     server.close();
+    await page.context().close();
+    await browser.close();
   }
 });

@@ -1,6 +1,7 @@
 import { initHeader, currentLanguage, currentLanguageLabel, setLanguageLocked } from './header.mjs';
 import { displayText, passageView, repairMojibake, notConfigured, snippetRanges } from './display.mjs';
 import { attachGraphViewport, renderEntityGraph, renderTopicMap } from './graph-viz.mjs';
+import { challenges, evidenceVerdict, featureGuide, story } from './studio-guide.mjs';
 
 const element = id => document.getElementById(id);
 let scenarios = [];
@@ -127,6 +128,7 @@ function moveSuggestion(next) {
 }
 
 async function choosePreset(preset) {
+  if (storyStep >= 0) { storyStep = -1; renderStory(); }
   invalidate();
   element('query').value = preset.query;
   // S06 examples each demonstrate one boost; choosing one selects it.
@@ -240,6 +242,8 @@ function scenarioChanged() {
   const scenario = selectedScenario();
   document.querySelector('.surface').dataset.tone = ['S10', 'S11'].includes(scenario.id) ? 'blue' : 'lavender';
   element('demo-title').textContent = scenario.title;
+  renderFeatureGuide(scenario);
+  renderStory();
   element('query').value = scenario.sampleQuery || queryList(scenario)[0] || '';
   const sampleOption = element('mode').querySelector('[value=sample]');
   sampleOption.disabled = !scenario.sample?.available;
@@ -260,6 +264,54 @@ function scenarioChanged() {
   modeChanged();
   updateUrl();
 }
+
+function renderFeatureGuide(scenario) {
+  const labels = ['What it does', 'When you need it', 'What to look for', 'Why it can help'];
+  element('feature-lines').replaceChildren(...featureGuide[scenario.id].flatMap((text, index) =>
+    [node('dt', labels[index]), node('dd', text)]));
+}
+
+let storyStep = -1;
+const storyAvailable = () => industry === 'zava' && requestLanguage() === 'en'
+  && story.every(step => scenarios.some(item => item.id === step.id
+    && item.sample?.recorded && item.sample.curatedQueries?.includes(step.query)));
+
+function renderStory() {
+  const available = storyAvailable();
+  const open = available && storyStep >= 0;
+  element('story').hidden = !available;
+  element('story-body').hidden = !open;
+  element('story-toggle').setAttribute('aria-expanded', String(open));
+  element('story-toggle').textContent = open ? 'Exit story' : 'Start guided story';
+  if (!open) return;
+  [...element('story-steps').children].forEach((item, index) => {
+    if (index === storyStep) item.firstElementChild.setAttribute('aria-current', 'step');
+    else item.firstElementChild.removeAttribute('aria-current');
+  });
+  element('story-focus').textContent = `Step ${storyStep + 1} of ${story.length}: ${story[storyStep].focus}`;
+}
+
+function selectStoryStep(index) {
+  if (!storyAvailable()) return;
+  storyStep = index;
+  element('scenario').value = story[index].id;
+  element('mode').value = 'sample';
+  scenarioChanged();
+  element('query').value = story[index].query;
+  setStatus('Story question selected in Recorded Sample. Select Search to compare.');
+}
+
+element('story-steps').append(...story.map((step, index) => {
+  const item = node('li');
+  const button = Object.assign(node('button', step.label, 'subtle'), { type: 'button' });
+  button.addEventListener('click', () => selectStoryStep(index));
+  item.append(button);
+  return item;
+}));
+element('story-toggle').addEventListener('click', () => {
+  if (storyStep >= 0) { storyStep = -1; renderStory(); }
+  else selectStoryStep(0);
+});
 
 // Industry facets: the top three values per field, the rest behind a disclosure; long values are truncated with a tooltip.
 function facetSummary(facets) {
@@ -397,6 +449,12 @@ function renderArm(side, arm, scenario, result, reviewed, parts) {
     return;
   }
   if (arm.error) container.append(node('p', `Partial result: ${errorText(arm.error)}`, 'error'));
+  if (result.note) {
+    const legend = node('p', undefined, 'highlight-legend');
+    legend.append(node('span', 'Green', 'evidence-key'), ' Evidence needed to check the answer',
+      reviewed.size ? '' : ' (no marked snippets in this arm)');
+    container.append(legend);
+  }
   if (arm.applied?.length) {
     // What this arm applied from the curated example: filter, facets, scoring profile or PDF.
     const applied = node('p', undefined, 'applied');
@@ -518,8 +576,8 @@ function agenticPlan(agentic) {
   const plan = node('div', undefined, 'agentic-plan');
   const line = node('p', undefined, 'plan-line');
   line.append(node('strong', 'Agentic plan'), count
-    ? `Microsoft Retriever 1 reviewed the first ranked results, then issued ${count} follow-up sub-quer${count === 1 ? 'y' : 'ies'}:`
-    : 'Microsoft Retriever 1 reviewed the ranked results for your question and issued no follow-up sub-queries.');
+    ? `Foundry IQ reviewed the first ranked results, then ran ${count} follow-up search${count === 1 ? '' : 'es'}:`
+    : 'Foundry IQ reviewed the results and did not need a follow-up search.');
   plan.append(line);
   const { list, shown } = subQueryList(agentic);
   if (shown) plan.append(list);
@@ -716,6 +774,132 @@ function renderThemes(arm, mode) {
   return section;
 }
 
+function answerReference(ref, result) {
+  for (const side of ['enhanced', 'baseline']) {
+    const index = result[side]?.hits?.findIndex(hit => hit.id === ref.id) ?? -1;
+    if (index >= 0) {
+      const link = node('a', shownTitle(result[side].hits[index]) || ref.sourceId);
+      link.href = `#${side}-evidence-${index}`;
+      link.addEventListener('click', () => element(`${side}-evidence-${index}`)?.focus());
+      return link;
+    }
+  }
+  const url = safeUrl(ref.url);
+  if (!url) return node('span', `${ref.sourceId || ref.id} (outside these results)`);
+  const link = Object.assign(node('a', shownText(ref.title) || ref.sourceId), { href: url, target: '_blank', rel: 'noopener noreferrer' });
+  link.append(node('span', ' (opens original source in a new tab)', 'sr-only'));
+  return link;
+}
+
+function renderAnswerPath(arm, reviewedHops) {
+  const statements = arm.graph?.statements;
+  if (!statements?.some(statement => statement.rows.length)) return null;
+  const details = node('details', undefined, 'answer-path');
+  details.append(node('summary', 'Check the path and its citations'));
+  for (const [index, statement] of statements.entries()) {
+    const group = node('section');
+    group.append(node('h4', statement.label));
+    if (!statement.rows.length) {
+      group.append(node('p', 'No matching path was returned for this check.', 'meta'));
+    }
+    const rows = statement.rows.filter(row => row.sources.length).slice(0, 2);
+    for (const row of rows) {
+      const ids = reviewedHops?.[index];
+      if (ids?.length) {
+        const hops = node('ul');
+        statement.hops.forEach((hop, i) => {
+          const item = node('li');
+          item.append(`${shownValue(row.values[hop.from])} —${hop.relation}→ ${shownValue(row.values[hop.to])} · `,
+            ...citationLinks([ids[i]], 'enhanced', arm));
+          hops.append(item);
+        });
+        group.append(hops);
+      } else {
+        group.append(node('p', pathText(statement, row)));
+        const citations = node('div', undefined, 'citations');
+        citations.append(node('span', 'Sources for this path: '), ...citationLinks(row.sources, 'enhanced', arm));
+        group.append(citations);
+      }
+    }
+    if (rows.length < statement.rows.length) group.append(node('p',
+      `${rows.length} of ${statement.rows.length} returned paths shown here with citations. See the graph and API log for the full result.`, 'meta'));
+    details.append(group);
+  }
+  return details;
+}
+
+function renderExpected(note, result, assessment) {
+  const answer = assessment?.expected;
+  if (!answer) return;
+  const card = node('section', undefined, 'expected-answer');
+  card.setAttribute('aria-labelledby', 'expected-answer-title');
+  const heading = node('h3', 'Expected answer');
+  heading.id = 'expected-answer-title';
+  card.append(heading);
+  if (answer.kind === 'answer') card.append(node('p', answer.text, 'expected-summary'));
+  else if (answer.kind === 'paths') card.append(node('p', assessment.text, 'expected-summary'));
+  else if (answer.kind === 'themes') {
+    const topics = result.enhanced.topics;
+    const items = topics.focus ? (topics.hierarchy[0]?.children || []) : topics.hierarchy;
+    const shares = items.filter(topic => Number.isFinite(topic.proportion)).slice(0, 3)
+      .map(topic => `${shownValue(topic.title)} (${Math.round(topic.proportion * 100)}%)`).join(', ');
+    card.append(node('p', shares ? `${topics.focus ? `Leading sub-themes of ${shownValue(topics.hierarchy[0].title)}` : 'Leading themes'}: ${shares}. Each percentage is a share of all indexed passages.`
+      : 'The topic graph returned theme names but did not establish their share of indexed passages.', 'expected-summary'));
+  } else {
+    card.append(node('p', assessment.text, 'expected-summary'));
+    const excerpts = node('ul', undefined, 'answer-excerpts');
+    for (const ref of answer.sources) {
+      const item = node('li');
+      item.append(ref.spans.map(span => `“${shownText(span)}”`).join(' · '), ' — ', answerReference(ref, result));
+      excerpts.append(item);
+    }
+    card.append(node('p', 'Reviewed source excerpts', 'meta'), excerpts);
+  }
+  if (answer.kind === 'answer' && answer.sources.length) {
+    const citations = node('div', undefined, 'citations');
+    citations.append(node('span', 'Sources: '), ...answer.sources.map(source => answerReference(source, result)));
+    card.append(citations);
+  }
+  if (answer.kind === 'themes' || answer.topicIndex) {
+    const logIndex = result.enhanced.apiLog?.findIndex(entry => entry.response?.body?.value?.some?.(row => row?.predicate === 'HasRootTopic')) ?? -1;
+    const source = node('p', 'Source: Foundry IQ topic graph', 'meta');
+    if (logIndex >= 0) {
+      const button = Object.assign(node('button', 'View topic response in API log', 'link-btn'), { type: 'button' });
+      button.addEventListener('click', () => openApiLog('enhanced', button, logIndex));
+      source.replaceChildren('Source: ', button);
+    }
+    card.append(source);
+  }
+  const paths = renderAnswerPath(result.enhanced, answer.hops);
+  if (paths) card.append(paths);
+  note.append(card);
+}
+
+function renderVerdict(assessment, reviewed, parts) {
+  const verdict = node('section', undefined, 'evidence-verdict');
+  verdict.setAttribute('aria-label', 'Evidence verdict');
+  if (!assessment) { verdict.append(node('p', 'No reviewed comparison for these results.')); return verdict; }
+  const { before, after, takeaway, changes } = evidenceVerdict(reviewed, parts);
+  const ranks = (label, { ranks, covered }) => {
+    const rankText = ranks.length ? ranks.map(rank => `#${rank}`).join(', ') : 'no marked snippets';
+    const entry = node('span');
+    entry.append(node('strong', label), ` ${rankText}${parts ? ` · ${covered} of ${parts} parts` : ''}`);
+    return entry;
+  };
+  const count = node('p', undefined, 'rank-strip');
+  count.append(ranks('BEFORE', before), ranks('AFTER', after));
+  verdict.append(count);
+  const change = changes[0];
+  if (!parts && change && before.ranks.length && after.ranks.length) {
+    const lowers = changes.some(item => item.before < item.after);
+    const raises = changes.some(item => item.before > item.after);
+    verdict.append(node('p', `${change.title || 'The same marked source'}: #${change.before} → #${change.after}. `
+      + (lowers && raises ? 'Some marked sources move up and others move down.'
+        : change.after < change.before ? 'That puts the marked evidence closer to the top.' : 'That marked evidence is harder to find in AFTER.')));
+  } else verdict.append(node('p', takeaway));
+  return verdict;
+}
+
 function renderResults(result, scenario) {
   lastResult = result;
   const sampleLabel = result.recorded ? `Recorded Sample (captured ${result.recorded.recordedAt})` : 'Deterministic Sample mode';
@@ -728,15 +912,22 @@ function renderResults(result, scenario) {
       const hit = result[side]?.hits?.[rank - 1];
       if (!hit || hit.id !== id) return [];
       const passage = snippetRanges(hit, spans, { englishOnly: industry !== 'zava' });
-      return passage.ranges.length === spans.length && spans.length ? [[rank - 1, { part, passage }]] : [];
+      return passage.ranges.length === spans.length && spans.length ? [[rank - 1, { id, spans, title: shownTitle(hit), part, passage }]] : [];
     }))]));
   const partCount = side => new Set([...reviewed[side].values()].map(item => item.part).filter(Boolean)).size;
   const parts = highlights?.parts;
   const note = element('evidence-note');
-  note.replaceChildren(node('strong', 'What the model gets'),
+  note.replaceChildren();
+  renderExpected(note, result, assessment);
+  note.append(renderVerdict(assessment, reviewed, parts));
+  const guidance = node('p', undefined, 'result-guidance');
+  const expectedKind = assessment?.expected?.kind;
+  guidance.append(node('strong', 'What to look for'),
     node('span', assessment ? `BEFORE: ${assessment.label}` : 'Unassessed', 'note-label'),
-    node('span', assessment?.text ?? 'This comparison has not been matched to reviewed retrieval evidence.'));
-  if (assessment) note.append(node('span', assessment.source, 'note-source'));
+    node('span', expectedKind === 'paths' || expectedKind === 'excerpts' ? featureGuide[scenario.id][2]
+      : assessment?.text ?? 'This comparison has not been matched to reviewed retrieval evidence.'));
+  if (assessment) guidance.append(node('span', assessment.source, 'note-source'));
+  note.append(guidance);
   const before = partCount('baseline'), after = partCount('enhanced');
   if (parts && (before || after)) {
     const coverage = after === parts && before === parts ? 'Both arms retrieve all parts.'
@@ -883,7 +1074,7 @@ async function run(event) {
 }
 
 element('search-form').addEventListener('submit', run);
-element('scenario').addEventListener('change', scenarioChanged);
+element('scenario').addEventListener('change', () => { storyStep = -1; scenarioChanged(); });
 const scenarioSelector = element('scenario').closest('.selector');
 element('scenario').addEventListener('pointerdown', () => { scenarioSelector.dataset.pointerFocus = 'true'; });
 const industrySelector = element('industry-selector');
@@ -896,6 +1087,8 @@ element('industry').addEventListener('change', () => {
 element('mode').addEventListener('change', () => {
   // A mode chosen while an industry catalog loads is kept when the new catalog is applied.
   if (catalogLoad) catalogLoad.modeTouched = true;
+  storyStep = -1;
+  renderStory();
   modeChanged();
 });
 element('count').addEventListener('change', () => { invalidate(); setStatus('Result count changed. Search again to apply.'); });
@@ -903,7 +1096,12 @@ element('boost').addEventListener('change', () => { invalidate(); setStatus('Boo
 element('weight').addEventListener('change', () => { invalidate(); setStatus('Weight changed. Search again to apply.'); });
 element('query').addEventListener('focus', () => showSuggestions());
 element('query').addEventListener('click', () => { if (element('query-suggestions').hidden) showSuggestions(); });
-element('query').addEventListener('input', () => { invalidate(); showSuggestions(true); setStatus('Query changed. Search to compare.'); });
+element('query').addEventListener('input', () => {
+  if (storyStep >= 0) { storyStep = -1; renderStory(); }
+  invalidate();
+  showSuggestions(true);
+  setStatus('Query changed. Search to compare.');
+});
 element('query').addEventListener('keydown', event => {
   const list = element('query-suggestions');
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -930,6 +1128,7 @@ element('query').parentElement.addEventListener('focusout', event => {
 });
 element('cancel').addEventListener('click', () => { invalidate(); setStatus('Comparison cancelled.'); });
 element('reset').addEventListener('click', () => {
+  storyStep = -1;
   const scenario = defaultScenario();
   if (!scenario) return;
   element('scenario').value = scenario.id;
@@ -1041,8 +1240,18 @@ async function loadScenarios(changed = false, target = industry) {
     industry = target;
     configuration = next;
     scenarios = list;
+    storyStep = -1;
     renderIndustry();
-    element('scenario').replaceChildren(...scenarios.map(item => Object.assign(node('option', item.title), { value: item.id })));
+    element('scenario').replaceChildren(...challenges.flatMap(([label, ids]) => {
+      const options = ids.flatMap(id => {
+        const item = scenarios.find(scenario => scenario.id === id);
+        return item ? [Object.assign(node('option', item.title), { value: item.id })] : [];
+      });
+      if (!options.length) return [];
+      const group = Object.assign(node('optgroup'), { label });
+      group.append(...options);
+      return [group];
+    }));
     element('scenario').value = (scenarios.find(item => item.id === previous) || defaultScenario()).id;
     pendingScenario = null;
     if (changed === 'industry') { if (!load.modeTouched) element('mode').value = configuration.defaultMode === 'sample' ? 'sample' : 'live'; }
@@ -1244,7 +1453,7 @@ function openDrawer(side, index, opener) {
   element('drawer-body').scrollTop = 0;
   showDialog(element('drawer'), opener);
 }
-function openApiLog(side, opener) {
+function openApiLog(side, opener, index = 0) {
   const result = lastResult;
   const log = result?.[side]?.apiLog || [];
   if (!log.length) return;
@@ -1309,8 +1518,8 @@ function openApiLog(side, opener) {
     panel.append(request, response);
     return panel;
   }));
-  select(0);
-  showDialog(element('apilog'), opener, tabs.children[0]);
+  select(index);
+  showDialog(element('apilog'), opener, tabs.children[index]);
 }
 setupDialog(element('drawer'));
 setupDialog(element('apilog'));

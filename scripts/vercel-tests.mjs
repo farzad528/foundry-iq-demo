@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { createVercelApp } from '../lib/vercel-app.mjs';
-import { comparisonEvidenceDigest, evidenceHighlightProblems, evidenceNoteProblems, reviewedEvidenceNote } from '../lib/evidence-note.mjs';
+import { comparisonEvidenceDigest, evidenceHighlightProblems, evidenceNoteProblems, expectedAnswerProblems, reviewedEvidenceNote } from '../lib/evidence-note.mjs';
 import { liveStatus, searchOnlyFetch, attemptBudget, attestedMetadata, disabledScenarios, disabledIndustries, graphServiceStatus, LIVE_SCENARIOS } from '../lib/search-adapter.mjs';
 import { transformBindings, reduceAttestations, industryBindingsFrom, checkIndustryCatalog, aboutWithDataSources, industryRecordingProblems, pageWithIndustries, industryGraphFrom, industryGraphPresetProblems, API_ROUTES, apiEntry, rootApiEntry, rootVercelConfig, vercelConfig, VERCEL_PRODUCTION_HOST, AZURE_APP_ORIGIN } from './build-vercel.mjs';
 import { packPrivateBundle, unpackPrivateBundle, buildEnvironment, buildStamp, MAX_BUNDLE_CHARS } from './vercel-build.mjs';
@@ -19,6 +19,7 @@ import { displayText, notConfigured, passageView, repairMojibake, frontMatter, M
 import { sanitize, safeUrl } from '../lib/normalize.mjs';
 import { readBounded } from '../lib/protocol.mjs';
 import { entityGraphModel, fitGraphView, layoutEntityGraph, moveGraphView, packCircles, topicMapModel, layoutTopicMap } from '../assets/graph-viz.mjs';
+import { challenges, evidenceVerdict, featureGuide, story } from '../assets/studio-guide.mjs';
 
 const KEY = 'QueryKeyForTestsOnly0123456789abcdefABCDEF';
 const ENDPOINT = 'https://foundry-iq-demos.search.windows.net';
@@ -406,7 +407,8 @@ test('assessment requires the same reviewed evidence, not just the same question
     return Response.json(raw);
   } });
   assert.deepEqual((await run(app)).note, { ...reviewed, source: 'Evidence reviewed against the 2026-11-25 Live recording',
-    highlights: { baseline: [], ...highlights } });
+    highlights: { baseline: [], ...highlights },
+    expected: { kind: 'excerpts', sources: [{ id, sourceId: id, title: 'Compact hammer drill', url: '/samples/zava-catalog.csv', spans: [snippet] }] } });
   assert.equal((await run(app, { ...body, query: 'Unreviewed text' })).note, undefined);
   assert.equal((await run(app, { ...body, topK: 5 })).note, undefined, 'this count was explicitly unassessed');
   changed = true;
@@ -429,7 +431,7 @@ test('assessment distinguishes the bundled query image from a different image', 
   const body = { topK: 10, imageInput: { mimeType: 'image/png', base64: png.toString('base64') } };
   const arm = { status: 'success', hits: [], citations: [] };
   const result = { mode: 'live', executionStatus: 'success', baseline: arm, enhanced: arm };
-  const entry = { image: 'zava-hat-blue' };
+  const entry = { image: 'zava-hat-blue', result };
   const { imageDigests } = JSON.parse(readFileSync(new URL('../config/studio-notes.json', import.meta.url), 'utf8'));
   const assessments = { 10: { label: 'Missing evidence', text: 'A note.', evidence: comparisonEvidenceDigest(result) } };
   const assess = input => reviewedEvidenceNote(result, input, entry, assessments, imageDigests, '2026-11-25');
@@ -902,12 +904,72 @@ const industryHandler = async (url, init) => {
     subQueries: [{ iteration: 1, search: 'renal dosing adjustment' }], usage: { agenticPlanningTokens: 9 } } } });
   return json({ value: [industryDoc('DOC-1'), industryDoc('DOC-2', { url: 'https://evil.example/phish' })], ...(body.facets ? { '@search.facets': { agency: [{ value: 'FDA', count: 2 }] } } : {}) });
 };
-function industryHarness({ enabled = ['healthcare', 'retail'], handler = industryHandler, recorded } = {}) {
+function industryHarness({ enabled = ['healthcare', 'retail'], handler = industryHandler, recorded, notes, graph } = {}) {
   const bindings = industryBindingsFrom(privateIndustryBinding(enabled), attestations(undefined, undefined, industryEntries(enabled)), enabled);
-  return harness({ extra: industryEntries(enabled), industries: { enabled, bindings }, handler, recorded });
+  return harness({ extra: industryEntries(enabled), industries: { enabled, bindings, graph }, handler, recorded, notes });
 }
 const catalogFor = async (app, query = '', patch = {}) => app.handle('scenarios', new Request(`${ORIGIN}/api/scenarios${query}`), env(patch));
 const industryBody = (scenarioId, patch = {}) => ({ industry: 'healthcare', scenarioId, mode: 'live', query: 'kidney dosing for metformin', ...patch });
+
+test('reviewed answers and citations survive replay for every dataset, locale and count', async () => {
+  const load = name => JSON.parse(readFileSync(new URL(`../config/studio-${name}.json`, import.meta.url), 'utf8'));
+  const recorded = load('recorded'), notes = { ...load('notes'), answers: load('answers') };
+  assert.deepEqual(expectedAnswerProblems(notes, recorded), []);
+  const enabled = industryCatalog.industries.map(item => item.id);
+  const graphIndustries = enabled.filter(gData);
+  const graph = { service: new URL(G_ENDPOINT).hostname.split('.')[0], apiVersion: AGENTIC_SEARCH_API_VERSION,
+    industries: Object.fromEntries(graphIndustries.map(id => [id, gBinding(id)])),
+    attestations: { apiVersion: SEARCH_API_VERSION, entries: graphIndustries.flatMap(gSchemas) } };
+  const { app, calls } = industryHarness({ enabled, recorded, notes, graph });
+  const kinds = new Set();
+  for (const [key, entry] of Object.entries(recorded.entries)) for (const topK of [5, 10]) {
+    const body = { industry: entry.industry || 'zava', scenarioId: entry.scenarioId, language: entry.language, mode: 'sample', query: entry.query, topK };
+    const response = await app.handle('run', post('run', body), gEnv());
+    assert.equal(response.status, 200, `${key} (${topK})`);
+    const { note } = await response.json();
+    assert.ok(note?.expected, `${key} (${topK})`);
+    const expected = note.expected;
+    kinds.add(expected.kind);
+    for (const ref of expected.sources || []) {
+      const source = entry.result.enhanced.hits.find(hit => hit.id === ref.id && hit.sourceId === ref.sourceId);
+      assert.ok(source, key);
+      assert.ok((ref.spans || []).every(span => source.snippet.includes(span)), key);
+    }
+    if (notes.answers[key]) assert.equal(expected.text, notes.answers[key].text, key);
+  }
+  assert.deepEqual(kinds, new Set(['answer', 'excerpts', 'paths', 'themes']));
+  assert.equal(calls.length, 0);
+
+  const graphKey = `en|S08|${story[1].query}`;
+  const graphReview = notes.answers[graphKey];
+  for (const invalid of [{ ...graphReview, sources: ['NOT-RETURNED'] }, { ...graphReview, hops: [['NOT-CITED']] }]) {
+    assert.ok(expectedAnswerProblems({ ...notes, answers: { ...notes.answers, [graphKey]: invalid } }, recorded)
+      .some(problem => problem.startsWith(graphKey)));
+  }
+  const policyKey = `en|S07|${story[0].query}`;
+  const policy = recorded.entries[policyKey];
+  const changed = structuredClone(policy.result);
+  changed.enhanced.hits[0].snippet += ' Different evidence.';
+  assert.equal(reviewedEvidenceNote(changed, { topK: 10 }, policy, notes.entries[policyKey], notes.imageDigests,
+    recorded.recordedAt, notes.highlights[policyKey], notes.answers[policyKey]), undefined);
+});
+
+test('the evidence verdict distinguishes rank changes, ties and visible part coverage', () => {
+  const mark = (id, part) => ({ id, title: id, spans: [id], part });
+  const verdict = (baseline, enhanced, parts) => evidenceVerdict({ baseline: new Map(baseline), enhanced: new Map(enhanced) }, parts);
+  const policy = mark('Policy'), caseStudy = mark('Case');
+  const rank = verdict([[1, caseStudy], [6, policy]], [[0, policy], [1, caseStudy]]);
+  assert.deepEqual(rank.before.ranks, [2, 7]);
+  assert.deepEqual(rank.after.ranks, [1, 2]);
+  assert.deepEqual(rank.changes, [{ title: 'Policy', before: 7, after: 1 }]);
+  assert.match(verdict([[0, policy]], [[2, policy]]).takeaway, /^BEFORE puts/);
+  assert.match(verdict([[0, policy]], [[0, caseStudy]]).takeaway, /same rank/);
+  assert.match(verdict([], []).takeaway, /No ranked snippet/);
+  const parts = verdict([[0, mark('Part one', 1)]], [[1, mark('Part one', 1)], [3, mark('Part two', 2)]], 3);
+  assert.deepEqual([parts.before.covered, parts.after.covered], [1, 2]);
+  assert.match(parts.takeaway, /^AFTER surfaces more/);
+  assert.deepEqual(challenges.flatMap(([, ids]) => ids).sort(), Object.keys(featureGuide).sort());
+});
 
 test('every shipped dataset and document language that offers S07 has recorded examples', async () => {
   const recorded = JSON.parse(readFileSync(new URL('../config/studio-recorded.json', import.meta.url), 'utf8'));
