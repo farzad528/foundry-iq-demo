@@ -382,6 +382,17 @@ export function vercelConfig({ outputDirectory, serverFiles, git = false }) {
   };
 }
 
+/**
+ * Recordings or evidence notes with only what this build can replay: Zava plus enabled industries. Industry keys start
+ * with "industry|"; disabled industries' recordings are most of the recorded file and would only cost server memory.
+ */
+export function shippedRecordings(data, catalog, enabledIndustries) {
+  const ids = new Set(catalog.industries.map(item => item.id));
+  const keep = key => { const [first] = key.split('|'); return !ids.has(first) || enabledIndustries.includes(first); };
+  const filter = map => Object.fromEntries(Object.entries(map).filter(([key]) => keep(key)));
+  return { ...data, entries: filter(data.entries || {}), ...(data.highlights ? { highlights: filter(data.highlights) } : {}) };
+}
+
 /** The committed root vercel.json for Vercel Git builds of main. */
 export const rootVercelConfig = () => vercelConfig({ outputDirectory: 'dist/vercel/public', serverFiles: 'dist/vercel/server/**', git: true });
 
@@ -483,8 +494,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   }
   write('server/private-data.mjs', '// PRIVATE server-only bindings and schema attestations. Never serve or publish.\n'
     + `export const liveConfig = ${JSON.stringify(liveConfig)};\nexport const attestations = ${JSON.stringify(attestations)};\nexport const industries = ${JSON.stringify(industries)};\n`);
-  write('server/recorded-data.mjs', `export const recorded = ${JSON.stringify(recorded)};\n`);
-  write('server/notes-data.mjs', `export const notes = ${JSON.stringify(notes)};\n`);
+  write('server/recorded-data.mjs', `export const recorded = ${JSON.stringify(shippedRecordings(recorded, industryCatalog, enabledIndustries))};\n`);
+  write('server/notes-data.mjs', `export const notes = ${JSON.stringify(shippedRecordings(notes, industryCatalog, enabledIndustries))};\n`);
   write('server/app.mjs', "import { createVercelApp } from './lib/vercel-app.mjs';\nimport { liveConfig, attestations, industries } from './private-data.mjs';\nimport { recorded } from './recorded-data.mjs';\nimport { notes } from './notes-data.mjs';\n\nexport const app = createVercelApp({ liveConfig, attestations, recorded, notes, industries });\n");
   for (const { file, route, verb } of API_ROUTES) write(file, apiEntry(route, verb, `${'../'.repeat(file.split('/').length - 1)}server/app.mjs`));
   write('vercel.json', `${JSON.stringify(vercelConfig({ outputDirectory: 'public', serverFiles: 'server/**' }), null, 2)}\n`);

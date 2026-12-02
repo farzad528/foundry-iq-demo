@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createVercelApp } from '../lib/vercel-app.mjs';
 import { comparisonEvidenceDigest, evidenceHighlightProblems, evidenceNoteProblems, expectedAnswerProblems, reviewedEvidenceNote } from '../lib/evidence-note.mjs';
 import { liveStatus, searchOnlyFetch, attemptBudget, attestedMetadata, disabledScenarios, disabledIndustries, graphServiceStatus, LIVE_SCENARIOS } from '../lib/search-adapter.mjs';
-import { transformBindings, reduceAttestations, industryBindingsFrom, checkIndustryCatalog, aboutWithDataSources, industryRecordingProblems, pageWithIndustries, industryGraphFrom, industryGraphPresetProblems, API_ROUTES, apiEntry, rootApiEntry, rootVercelConfig, vercelConfig, VERCEL_PRODUCTION_HOST, AZURE_APP_ORIGIN } from './build-vercel.mjs';
+import { transformBindings, reduceAttestations, industryBindingsFrom, checkIndustryCatalog, aboutWithDataSources, industryRecordingProblems, pageWithIndustries, industryGraphFrom, industryGraphPresetProblems, API_ROUTES, apiEntry, rootApiEntry, rootVercelConfig, vercelConfig, VERCEL_PRODUCTION_HOST, AZURE_APP_ORIGIN, shippedRecordings } from './build-vercel.mjs';
 import { packPrivateBundle, unpackPrivateBundle, buildEnvironment, buildStamp, MAX_BUNDLE_CHARS } from './vercel-build.mjs';
 import { industryCatalog, industryById, filterFields, isFacet, BASE_FILTER } from '../lib/industry.mjs';
 import { SEARCH_API_VERSION, AGENTIC_SEARCH_API_VERSION } from '../config/studio-live.mjs';
@@ -2074,3 +2074,13 @@ test('industry S05 sort and S06 tag-boost parameters come only from reviewed pre
   delete noImage.industries.fashion.image;
   assert.ok(checkIndustryCatalog({ industries: [fashionIndustry()] }, ['fashion'], full, noImage).some(problem => /S11 needs a private image binding/.test(problem)));
 }));
+
+test('builds ship only Zava and enabled-industry recordings and evidence notes', () => {
+  const catalog = { industries: [{ id: 'retail' }, { id: 'energy' }] };
+  const data = { version: 1, recordedAt: '2026-01-01', entries: { 'en|S01|drill': 1, 'fr|S02|q': 2, 'retail|en|S01|q': 3, 'energy|en|S04|q': 4 },
+    highlights: { 'en|S01|drill': 5, 'energy|en|S04|q': 6 } };
+  assert.deepEqual(shippedRecordings(data, catalog, ['retail']), { version: 1, recordedAt: '2026-01-01',
+    entries: { 'en|S01|drill': 1, 'fr|S02|q': 2, 'retail|en|S01|q': 3 }, highlights: { 'en|S01|drill': 5 } });
+  assert.deepEqual(Object.keys(shippedRecordings({ entries: data.entries }, catalog, []).entries), ['en|S01|drill', 'fr|S02|q']);
+  assert.equal('highlights' in shippedRecordings({ entries: {} }, catalog, []), false);
+});
