@@ -51,12 +51,18 @@ Enter pins details, and Escape closes the explorer. In Live S09 the explorer inc
 response that the compact view omits. Older Recorded Samples can show only what the capture retained; the explorer
 indicates when additional roots were not retained.
 
-**What the model gets** describes what the displayed retrieval evidence supports, not what a model was prompted
-with or answered. The note names one primary BEFORE gap or **No material gap**. `config/studio-notes.json` pins each
-takeaway to the reviewed 5- or 10-result evidence from `config/studio-recorded.json`, including both arms' ranks,
-content, citations, graph rows, topics and applicable retrieval constraints. Matching Live evidence can use the same
-note; different evidence or image bytes, an unreviewed query, or another result count stays **Unassessed**. A new capture
-that changes the evidence requires review before its note can be reused.
+The **Retrieval challenge** menu groups scenarios by the problem they address. The feature guide explains each
+scenario. In English Zava, **Tough question** guides visitors through policy, recall and manual checks as three
+separate Recorded Sample searches; the visitor still selects Search for each step.
+
+**Expected answer** shows a curated answer with source links where one was authored (`config/studio-answers.json`).
+Other presets show a reviewed conclusion with cited excerpts or paths, or a theme summary linked to the topic
+response. These describe what the evidence supports, not what a model was prompted with or answered. The verdict
+compares visible snippet ranks and evidence parts. **What to look for** names a primary BEFORE gap or **No material gap**.
+`config/studio-notes.json` pins each review to the 5- or 10-result evidence from `config/studio-recorded.json`,
+including both arms' ranks, content, citations, graph rows, topics and applicable retrieval constraints. Matching
+Live evidence can use the same review; different evidence or image bytes, an unreviewed query, or another result
+count stays **Unassessed**. A new capture that changes the evidence requires review before its note can be reused.
 
 Green marks identify reviewed, verbatim spans in the visible result snippets on either arm. A mark pulses once and then
 stays visible; with reduced motion it is static. When the evidence spans several results, numbered parts show how much
@@ -98,7 +104,7 @@ npm run test:browser             # builds, then drives the local app in headless
   In headless Chromium it chooses the scenario, sets the execution mode, types the example question and selects Search,
   like a visitor. It changes only the viewport, device pixel ratio and crop, never the page, and prints what it captured.
   Live mode sends the question to Foundry IQ through the deployed app, like any visitor's search. Use a Live capture only
-  when its **What the model gets** note shows a reviewed label; otherwise capture the labeled Recorded Sample. It isn't
+  when its **What to look for** note shows a reviewed label; otherwise capture the labeled Recorded Sample. It isn't
   part of CI.
 - `npm run validate` checks the built artifact: layout, the CSP and security headers, public-output hygiene and a
   recorded Sample served through the local server.
