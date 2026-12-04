@@ -206,14 +206,14 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
       if (graphResponse) {
         const result = await (await graphResponse).json();
         const graph = page.locator('#enhanced .graph-statement');
-        assert.match(await page.locator('.expected-summary').textContent(), /CELL-B17.*LOT-2407-A and LOT-2407-B/);
+        assert.match(await page.locator('.expected-summary').textContent(), /CASE-001.*LOT-2407-A.*INC-2026-017/);
         await page.locator('.answer-path summary').click();
-        assert.equal(await page.locator('.answer-path li').count(), 12, 'both rows have a source for each of the six hops');
-        assert.equal(await page.locator('.answer-path li a').count(), 12);
+        assert.equal(await page.locator('.answer-path li').count(), 4, 'the row has a source for each of the four hops');
+        assert.equal(await page.locator('.answer-path li a').count(), 4);
         assert.ok(await page.locator('.expected-answer').evaluate((el, selector) =>
           Boolean(el.compareDocumentPosition(document.querySelector(selector)) & Node.DOCUMENT_POSITION_FOLLOWING), '#enhanced .graph-statement'));
         assert.equal(await graph.locator('.graph-rows, .graph-cited').count(), 0);
-        assert.match(await graph.locator('.kg-caption').textContent(), /Drawn from the 2 rows Foundry IQ returned/);
+        assert.match(await graph.locator('.kg-caption').textContent(), /Drawn from the 1 row Foundry IQ returned/);
         assert.match(await graph.locator('.kg > :last-child .kg-hint').textContent(), /^Hover to focus/);
         assert.ok(await page.locator('#enhanced [id^=enhanced-evidence-]').count(), 'cited passages remain');
         await graph.locator('.kg [data-node]').first().focus();
@@ -222,7 +222,7 @@ test('studio desktop/mobile comparisons, keyboard, reset and late response isola
         await page.locator('#enhanced .apilog-btn').click();
         const displayedRaw = await page.locator('#apilog pre[aria-label="Response 1 body"]').textContent();
         assert.deepEqual(JSON.parse(displayedRaw), result.enhanced.apiLog[0].response.body);
-        assert.equal(JSON.parse(displayedRaw).value.length, 2, 'both original graph rows are available');
+        assert.equal(JSON.parse(displayedRaw).value.length, 1, 'the original graph row is available');
         await page.keyboard.press('Escape');
       }
       if (id === 'S09') {
@@ -607,7 +607,7 @@ test('graph explorers keep the full returned data, trap focus and support mouse 
     const svg = dialog.locator('svg');
     assert.ok(await focused(close));
     assert.match(await dialog.locator('.eyebrow').textContent(), /AFTER.*Recorded Sample/);
-    assert.match(await dialog.locator('.kg-caption').textContent(), /Drawn from the 2 rows Foundry IQ returned/);
+    assert.match(await dialog.locator('.kg-caption').textContent(), /Drawn from the 1 row Foundry IQ returned/);
     const statement = result.enhanced.graph.statements[0];
     const returnedEdges = new Set(statement.rows.flatMap(row => statement.hops.map(hop =>
       JSON.stringify([hop.from, row.values[hop.from], hop.relation, hop.to, row.values[hop.to]]))));

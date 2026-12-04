@@ -658,7 +658,9 @@ How the code supports it:
   by default on App Service (30 per minute) and off elsewhere unless the variable is set, so Vercel is unchanged.
   Counters are per instance and reset on restart. Client addresses are never logged.
 - **Health.** `/api/health` reports `live: configured` with `searchAuth: managed_identity` (or `query_key`) and the
-  `rateLimit` in effect. It never requests a token, so configuration is checked by the Live canary.
+  `rateLimit` in effect. It never requests a token, so configuration is checked by the Live canary. It also reports the
+  `build` that is serving: `commit` (the full Git SHA, or `unknown`), `dirty: true` when the build had uncommitted
+  changes, and `builtAt`. Nothing else from the build is exposed.
 
 **App settings.** No value is a secret; the private build inputs are compiled into the package, not stored as settings.
 
@@ -726,7 +728,8 @@ node scripts/deploy-appservice.mjs --resource-group $rg --name $app --subscripti
 
 The script builds with the private inputs, runs `npm run validate`, packages `package.json`, `scripts/serve.mjs` and
 the runtime files from `dist/vercel` as a ZIP, runs `az webapp deploy --type zip --clean true --restart true` and then
-waits for `/api/health` (the CLI's own startup tracking can wait indefinitely on Linux, so it is off). It refuses to
+waits until `/api/health` reports the commit and build time it just packaged, so the previous build answering during the
+restart doesn't count as success (the CLI's own startup tracking can wait indefinitely on Linux, so it is off). It refuses to
 deploy the public Sample-only build unless you pass `--sample-only`. If the upload is interrupted ("the connection was
 interrupted"), run it again; nothing is deployed until an upload completes. The private inputs come from the
 `STUDIO_PRIVATE_*` paths in `.env.local` or from the packed bundle: pass `--bundle-file <file>` with the value from
@@ -737,11 +740,25 @@ outside the repository (or under `dist/`), and the temporary package is deleted 
 `--skip-build` deploys the current `dist/vercel`.
 
 After deploying, check `https://<default host name>/api/health` (`live: configured`, `searchAuth: managed_identity`,
-`industryGraph: configured`, `rateLimit`), then run the [validation checklist](#validation-checklist).
+`industryGraph: configured`, `rateLimit`, and `build.commit` matching the commit you meant to ship), then run the
+[validation checklist](#validation-checklist).
 
-**Roll back** by deploying the previous commit with the same script, or a package you kept from `--package` with
-`az webapp deploy`. Pause Live with `az webapp config appsettings set -g $rg -n $app --settings LIVE_ENABLED=false`, or
-stop the site with `az webapp stop`. Revoke Search access by deleting the two role assignments.
+**Keep each release's package** so you can roll back without rebuilding: deploy with `--package <path outside the
+repository>`. The package holds the private server bundle, so store it like the private build inputs and don't share it.
+
+**Quick rollback (owner-approved, like any deployment).** Redeploy the kept package of the last good release as-is:
+
+```powershell
+node scripts/deploy-appservice.mjs --resource-group $rg --name $app --subscription <subscription> --redeploy <kept package>.zip
+```
+
+It doesn't build, validate or repackage. It reads the build identity inside the package, refuses packages that lack one
+(built before `/api/health` reported builds) or are missing runtime files, runs the same `az webapp deploy` and waits
+until `/api/health` reports that package's commit and build time. For an older package, or without one, roll back by
+checking out the previous good commit and deploying normally with the same script.
+
+Pause Live with `az webapp config appsettings set -g $rg -n $app --settings LIVE_ENABLED=false`, or stop the site with
+`az webapp stop`. Revoke Search access by deleting the two role assignments.
 
 **Cutover.** The Vercel production domain now redirects to this site (permanent 308, path and query kept). Merging to
 `main` still deploys Vercel automatically, but App Service deploys only with the script above, so deploy each new `main`

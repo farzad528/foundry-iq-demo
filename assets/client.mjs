@@ -846,7 +846,7 @@ function renderExpected(note, result, assessment) {
     card.append(node('p', shares ? `${topics.focus ? `Leading sub-themes of ${shownValue(topics.hierarchy[0].title)}` : 'Leading themes'}: ${shares}. Each percentage is a share of all indexed passages.`
       : 'The topic graph returned theme names but did not establish their share of indexed passages.', 'expected-summary'));
   } else {
-    card.append(node('p', assessment.text, 'expected-summary'));
+    if (assessment.text) card.append(node('p', assessment.text, 'expected-summary'));
     const excerpts = node('ul', undefined, 'answer-excerpts');
     for (const ref of answer.sources) {
       const item = node('li');
@@ -875,10 +875,13 @@ function renderExpected(note, result, assessment) {
   note.append(card);
 }
 
-function renderVerdict(assessment, reviewed, parts) {
+function renderVerdict(assessment, reviewed, parts, partial = false) {
   const verdict = node('section', undefined, 'evidence-verdict');
   verdict.setAttribute('aria-label', 'Evidence verdict');
-  if (!assessment) { verdict.append(node('p', 'No reviewed comparison for these results.')); return verdict; }
+  if (!assessment) {
+    verdict.append(node('p', partial ? 'No verdict: these Live results differ from the reviewed evidence.' : 'No reviewed comparison for these results.'));
+    return verdict;
+  }
   const { before, after, takeaway, changes } = evidenceVerdict(reviewed, parts);
   const ranks = (label, { ranks, covered }) => {
     const rankText = ranks.length ? ranks.map(rank => `#${rank}`).join(', ') : 'no marked snippets';
@@ -919,13 +922,16 @@ function renderResults(result, scenario) {
   const note = element('evidence-note');
   note.replaceChildren();
   renderExpected(note, result, assessment);
-  note.append(renderVerdict(assessment, reviewed, parts));
+  // A note without a label carries only the expected answer and marks; the verdict needs the exact reviewed evidence.
+  const verdict = assessment?.label ? assessment : undefined;
+  note.append(renderVerdict(verdict, reviewed, parts, Boolean(assessment)));
   const guidance = node('p', undefined, 'result-guidance');
   const expectedKind = assessment?.expected?.kind;
   guidance.append(node('strong', 'What to look for'),
-    node('span', assessment ? `BEFORE: ${assessment.label}` : 'Unassessed', 'note-label'),
-    node('span', expectedKind === 'paths' || expectedKind === 'excerpts' ? featureGuide[scenario.id][2]
-      : assessment?.text ?? 'This comparison has not been matched to reviewed retrieval evidence.'));
+    node('span', verdict ? `BEFORE: ${verdict.label}` : 'Unassessed', 'note-label'),
+    node('span', verdict && (expectedKind === 'paths' || expectedKind === 'excerpts') ? featureGuide[scenario.id][2]
+      : verdict?.text ?? (assessment ? 'These Live results differ from the reviewed recording, so no verdict is shown. The expected answer and green marks appear because their reviewed sources are in these results.'
+        : 'This comparison has not been matched to reviewed retrieval evidence.')));
   if (assessment) guidance.append(node('span', assessment.source, 'note-source'));
   note.append(guidance);
   const before = partCount('baseline'), after = partCount('enhanced');
