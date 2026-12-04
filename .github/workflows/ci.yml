@@ -1,19 +1,24 @@
 name: CI
 
-# Build and test only: no secrets, no Azure calls and no deployment. Builds the public Sample-only app.
+# Build and test only: no secrets, no Azure calls and no deployment. Builds the public Sample-only app (recorded Zava
+# Sample, Live off), so fork pull requests run the same checks without credentials.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# One run per pull request or branch; a newer pull request commit cancels the older run, main runs always finish.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    name: Unit, build and artifact
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,3 +33,39 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run validate
+
+  browser:
+    name: Browser (headless Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BROWSER_ARTIFACTS_DIR: ${{ github.workspace }}/test-results/browser
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      # Builds the public app, then drives it through the local server: landing and deep links, language and mode
+      # switches, every reviewed preset's answer and legends, graph explorers, and honest Sample/error states.
+      - run: npm run build
+      - name: Browser tests
+        run: >-
+          mkdir -p test-results/browser &&
+          node --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=test-results/browser/junit.xml
+          scripts/studio-browser-tests.mjs
+      - name: Upload failure traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-failures-${{ github.run_attempt }}
+          path: test-results/browser/
+          retention-days: 14
+          if-no-files-found: ignore
