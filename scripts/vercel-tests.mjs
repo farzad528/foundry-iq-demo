@@ -979,7 +979,14 @@ test('S08 evidence digest ignores per-run graph timings but not graph rows or so
     change(changed);
     assert.notEqual(comparisonEvidenceDigest(changed, 10), comparisonEvidenceDigest(entry.result, 10));
     assert.equal(assess(changed)?.label, undefined, 'changed graph evidence never carries the reviewed verdict');
+    assert.notEqual(assess(changed)?.expected?.kind, 'answer', 'changed graph rows no longer support the reviewed answer');
   }
+  // An unrelated difference (an extra BEFORE passage) drops the verdict but keeps the still-supported answer.
+  const unrelated = structuredClone(live);
+  unrelated.baseline.hits.push({ ...unrelated.baseline.hits.at(-1), id: 'UNREVIEWED', sourceId: 'UNREVIEWED', snippet: 'Unreviewed passage.' });
+  assert.equal(assess(unrelated).label, undefined);
+  assert.equal(assess(unrelated).expected.kind, 'answer');
+  assert.equal(assess(unrelated).expected.text, answerReviewFor(notes.answers, key).text);
 });
 
 test('Live shows the expected answer and marks when their own checks pass, without the verdict', () => {
@@ -1004,6 +1011,36 @@ test('Live shows the expected answer and marks when their own checks pass, witho
   const missing = structuredClone(live);
   for (const side of ['baseline', 'enhanced']) missing[side].hits = missing[side].hits.map(hit => ({ ...hit, id: `X-${hit.id}`, sourceId: `X-${hit.sourceId}` }));
   assert.equal(assess(missing), undefined, 'without the reviewed sources nothing is shown');
+  // A cited passage whose text changed under the same source ID no longer supports the reviewed answer.
+  const cited = new Set(notes.answers[key].sources);
+  const rewritten = structuredClone(live);
+  rewritten.enhanced.hits.find(hit => cited.has(hit.sourceId)).snippet = 'Rewritten passage with different guidance.';
+  assert.notEqual(assess(rewritten)?.expected?.kind, 'answer');
+  // A change to an uncited AFTER passage leaves the answer's support intact.
+  const uncited = structuredClone(live);
+  const other = uncited.enhanced.hits.find(hit => !cited.has(hit.sourceId));
+  assert.ok(other, 'the recording has an uncited AFTER passage');
+  other.snippet += ' Unrelated change.';
+  assert.equal(assess(uncited).expected.kind, 'answer');
+  assert.equal(assess(uncited).expected.text, notes.answers[key].text);
+});
+
+test('Live keeps a topic answer only while its referenced topic shares are unchanged', () => {
+  const load = name => JSON.parse(readFileSync(new URL(`../config/studio-${name}.json`, import.meta.url), 'utf8'));
+  const recorded = load('recorded'), notes = { ...load('notes'), answers: load('answers') };
+  const key = Object.keys(notes.answers).find(item => item.startsWith('en|S09|') && notes.answers[item].topics && recorded.entries[item]);
+  const entry = recorded.entries[key];
+  const assess = result => reviewedEvidenceNote(result, { topK: 10 }, entry, notes.entries[key], notes.imageDigests,
+    recorded.recordedAt, notes.highlights?.[key], notes.answers[key]);
+  const live = structuredClone({ ...entry.result, mode: 'live' });
+  live.baseline.hits.push({ ...live.baseline.hits.at(-1), id: 'UNREVIEWED', sourceId: 'UNREVIEWED', snippet: 'Unreviewed passage.' });
+  assert.equal(assess(live).label, undefined);
+  assert.equal(assess(live).expected.kind, 'answer', 'an unrelated difference keeps the topic answer');
+  const titles = new Set(notes.answers[key].topics);
+  const shifted = structuredClone(live);
+  const walk = items => items.flatMap(item => [item, ...walk(item.children || [])]);
+  walk(shifted.enhanced.topics.hierarchy).find(topic => titles.has(topic.title)).proportion += 0.1;
+  assert.equal(assess(shifted)?.expected, undefined, 'a changed share no longer supports the reviewed percentages');
 });
 
 test('the evidence verdict distinguishes rank changes, ties and visible part coverage', () => {
@@ -2166,19 +2203,18 @@ test('each scenario leads with a curated example whose review shows a BEFORE gap
     attestations: { apiVersion: SEARCH_API_VERSION, entries: graphIndustries.flatMap(gSchemas) } };
   const { app } = industryHarness({ enabled, recorded, notes, graph });
   const labelOf = (prefix, id, query) => notes.entries[`${prefix}${id}|${String(query ?? '').trim()}`]?.[10]?.label;
+  const gapLabel = label => label !== undefined && label !== 'No material gap';
   const check = (prefix, scenarios, where) => {
     for (const scenario of scenarios) {
       const presets = scenario.demoPresets || [];
       if (!presets.length) continue;
-      // Image-led scenarios (S11) keep their bundled image first.
-      if (presets[0].image) {
-        assert.ok(!presets[0].query, `${where} ${scenario.id} still opens on its bundled image`);
-        continue;
-      }
-      const gaps = presets.filter(preset => !preset.image && ![undefined, 'No material gap'].includes(labelOf(prefix, scenario.id, preset.query)));
-      if (!gaps.length) continue;
-      assert.equal(scenario.sampleQuery, presets[0].query, `${where} ${scenario.id}: the default is the first example`);
-      assert.notEqual(labelOf(prefix, scenario.id, presets[0].query), 'No material gap', `${where} ${scenario.id} leads with a gap`);
+      // An image-only example is reviewed under the scenario's image-only query.
+      const presetLabel = preset => labelOf(prefix, scenario.id, preset.query || (preset.image ? scenario.imageOnlyQuery : ''));
+      if (!presets.some(preset => gapLabel(presetLabel(preset)))) continue;
+      assert.ok(gapLabel(presetLabel(presets[0])), `${where} ${scenario.id}: the first example is reviewed as a BEFORE gap`);
+      assert.ok(gapLabel(labelOf(prefix, scenario.id, scenario.sampleQuery)), `${where} ${scenario.id}: the default query is reviewed as a BEFORE gap`);
+      assert.ok(presets.some(preset => preset.query === scenario.sampleQuery), `${where} ${scenario.id}: the default is a curated example`);
+      if (presets[0].query) assert.equal(scenario.sampleQuery, presets[0].query, `${where} ${scenario.id}: the default is the first example`);
     }
   };
   const zava = {};
@@ -2195,6 +2231,13 @@ test('each scenario leads with a curated example whose review shows a BEFORE gap
   // Only the order changes: the same examples are offered.
   const plain = studioScenarios({}, 'en').find(scenario => scenario.id === 'S08');
   assert.deepEqual(s08.demoPresets.map(preset => preset.query).sort(), plain.demoPresets.map(preset => preset.query).sort());
+  // S11 opens on reviewed AFTER wins too: the image-only blue hat first and a text query BEFORE misses.
+  for (const [language, scenarios] of Object.entries(zava)) {
+    const s11 = scenarios.find(scenario => scenario.id === 'S11');
+    assert.ok(s11.demoPresets[0].image && !s11.demoPresets[0].query, `${language} S11 leads with the image-only example`);
+    assert.equal(labelOf(`${language}|`, 'S11', s11.imageOnlyQuery), 'Missing evidence');
+    assert.equal(labelOf(`${language}|`, 'S11', s11.sampleQuery), 'Missing evidence');
+  }
 });
 
 test('/api/health reports which build is serving: commit and build time only', async () => {

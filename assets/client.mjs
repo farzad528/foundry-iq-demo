@@ -930,7 +930,7 @@ function renderResults(result, scenario) {
   guidance.append(node('strong', 'What to look for'),
     node('span', verdict ? `BEFORE: ${verdict.label}` : 'Unassessed', 'note-label'),
     node('span', verdict && (expectedKind === 'paths' || expectedKind === 'excerpts') ? featureGuide[scenario.id][2]
-      : verdict?.text ?? (assessment ? 'These Live results differ from the reviewed recording, so no verdict is shown. The expected answer and green marks appear because their reviewed sources are in these results.'
+      : verdict?.text ?? (assessment ? 'These Live results differ from the reviewed recording, so no verdict is shown. The expected answer and green marks appear because the evidence they rely on is unchanged from that recording.'
         : 'This comparison has not been matched to reviewed retrieval evidence.')));
   if (assessment) guidance.append(node('span', assessment.source, 'note-source'));
   note.append(guidance);
