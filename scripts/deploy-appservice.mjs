@@ -6,6 +6,11 @@
 //   node scripts/deploy-appservice.mjs --resource-group <rg> --name <app> [--subscription <id or name>]
 //     [--bundle-file <packed STUDIO_PRIVATE_BUNDLE file>] [--skip-build] [--sample-only] [--package <zip path>]
 //   node scripts/deploy-appservice.mjs --package <zip path>      build and package only; no Azure calls
+//   node scripts/deploy-appservice.mjs --resource-group <rg> --name <app> [--subscription <id>] --redeploy <kept zip>
+//     quick rollback: redeploys a package kept from an earlier release as-is (no build), then waits until /api/health
+//     reports that package's build
+//
+// Every deployment waits until /api/health reports the commit and build time of the package it deployed.
 //
 // The private build inputs (the STUDIO_PRIVATE_* paths in .env.local, STUDIO_PRIVATE_BUNDLE, or --bundle-file) are compiled
 // into the server bundle on this machine, as for Vercel. The package therefore holds private bindings: keep it outside Git.
@@ -14,7 +19,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(ROOT, 'dist', 'vercel');
@@ -24,7 +29,7 @@ export const STARTUP_COMMAND = 'node scripts/serve.mjs';
 export const APP_PACKAGE = Object.freeze({ name: 'foundry-iq-demo-studio', version: '1.0.0', private: true, type: 'module',
   engines: { node: '26.x' }, scripts: { start: STARTUP_COMMAND } });
 const USAGE = 'Usage: node scripts/deploy-appservice.mjs --resource-group <rg> --name <app> [--subscription <id>] [--bundle-file <file>] '
-  + '[--skip-build] [--sample-only] [--package <zip>]';
+  + '[--skip-build] [--sample-only] [--package <zip>], or --resource-group <rg> --name <app> [--subscription <id>] --redeploy <kept zip>';
 
 const fail = message => { throw new Error(message); };
 
@@ -32,7 +37,7 @@ const fail = message => { throw new Error(message); };
 export function parseArgs(argv) {
   const options = { skipBuild: false, sampleOnly: false };
   const values = { '--resource-group': 'resourceGroup', '-g': 'resourceGroup', '--name': 'name', '-n': 'name',
-    '--subscription': 'subscription', '--bundle-file': 'bundleFile', '--package': 'package' };
+    '--subscription': 'subscription', '--bundle-file': 'bundleFile', '--package': 'package', '--redeploy': 'redeploy' };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--skip-build') options.skipBuild = true;
@@ -45,11 +50,15 @@ export function parseArgs(argv) {
     } else fail(`Unknown argument ${arg}. ${USAGE}`);
   }
   if (!!options.resourceGroup !== !!options.name) fail(`--resource-group and --name go together. ${USAGE}`);
+  if (options.redeploy && (!options.name || options.package || options.bundleFile || options.skipBuild || options.sampleOnly)) {
+    fail(`--redeploy deploys a kept package as-is: pass it with --resource-group and --name only (and optionally --subscription). ${USAGE}`);
+  }
   if (!options.name && !options.package) fail(`Pass --resource-group and --name to deploy, or --package to package only. ${USAGE}`);
   if (options.resourceGroup && !/^[\w.()-]{1,90}$/.test(options.resourceGroup)) fail('--resource-group is not a valid resource group name.');
   if (options.name && !/^[A-Za-z0-9][A-Za-z0-9-]{0,58}[A-Za-z0-9]$/.test(options.name)) fail('--name is not a valid App Service name.');
   if (options.subscription && !/^[\w .()-]{1,64}$/.test(options.subscription)) fail('--subscription is not a valid subscription ID or name.');
-  for (const key of ['bundleFile', 'package']) if (options[key] && /["%!^&|<>\r\n]/.test(options[key])) fail(`--${key === 'bundleFile' ? 'bundle-file' : 'package'} contains unsupported characters.`);
+  const flags = { bundleFile: 'bundle-file', package: 'package', redeploy: 'redeploy' };
+  for (const key of Object.keys(flags)) if (options[key] && /["%!^&|<>\r\n]/.test(options[key])) fail(`--${flags[key]} contains unsupported characters.`);
   if (options.package && !packagePathAllowed(options.package)) fail('--package must be outside the repository (or under dist/), because the package holds private bindings.');
   return options;
 }
@@ -131,6 +140,42 @@ export function zipArchive(entries) {
   return Buffer.concat([...locals, directory, end]);
 }
 
+/** Reads a ZIP package (stored or deflated entries) into a name → contents map, from its central directory. */
+export function readArchive(archive) {
+  let end = archive.length - 22;
+  while (end >= 0 && archive.readUInt32LE(end) !== 0x06054b50) end -= 1;
+  if (end < 0) fail('The package is not a ZIP file.');
+  const files = new Map();
+  let at = archive.readUInt32LE(end + 16);
+  for (let i = 0; i < archive.readUInt16LE(end + 10); i += 1) {
+    if (archive.readUInt32LE(at) !== 0x02014b50) fail('The package ZIP directory is damaged.');
+    const method = archive.readUInt16LE(at + 10), size = archive.readUInt32LE(at + 20), nameLength = archive.readUInt16LE(at + 28);
+    const name = archive.toString('utf8', at + 46, at + 46 + nameLength);
+    const local = archive.readUInt32LE(at + 42);
+    const start = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
+    const raw = archive.subarray(start, start + size);
+    if (method !== 0 && method !== 8) fail(`Unsupported compression in ${name}.`);
+    files.set(name, method === 8 ? inflateRawSync(raw) : raw);
+    at += 46 + nameLength + archive.readUInt16LE(at + 30) + archive.readUInt16LE(at + 32);
+  }
+  return files;
+}
+
+/** The build identity a Studio App Service package carries, or a failure if the file isn't such a package. */
+export function packageBuild(archive) {
+  const files = readArchive(archive);
+  for (const name of ['package.json', 'scripts/serve.mjs', 'dist/vercel/server/app.mjs']) {
+    if (!files.has(name)) fail(`The package is missing ${name}, so it isn't a Studio App Service package.`);
+  }
+  const info = files.get('dist/vercel/server/build-info.mjs')?.toString('utf8').match(/^export const build = (\{.*\});\s*$/);
+  const build = info ? JSON.parse(info[1]) : null;
+  if (!/^[0-9a-f]{40}$/.test(build?.commit ?? '') || Number.isNaN(Date.parse(build?.builtAt))) {
+    fail('The package has no build identity (it predates /api/health build reporting), so a redeploy could not be verified. '
+      + 'Roll back by checking out that commit and deploying it normally instead.');
+  }
+  return { commit: build.commit, builtAt: new Date(build.builtAt).toISOString(), ...(build.dirty === true ? { dirty: true } : {}) };
+}
+
 /** Whether the built server bundle attests any Live index (a private build) or is the public Sample-only app. */
 export async function privateBuild(dist = DIST) {
   const { attestations } = await import(pathToFileURL(join(dist, 'server', 'private-data.mjs')).href);
@@ -153,6 +198,7 @@ function az(args, { capture = false } = {}) {
 }
 
 async function main(options) {
+  if (options.redeploy) return redeploy(options);
   if (!options.skipBuild) {
     const bundle = options.bundleFile ? readFileSync(options.bundleFile, 'utf8').trim() : process.env.STUDIO_PRIVATE_BUNDLE;
     if (bundle) {
@@ -180,33 +226,60 @@ async function main(options) {
     writeFileSync(target, archive, { mode: 0o600 });
     process.stdout.write(`Packaged ${(archive.length / 1048576).toFixed(1)} MB${options.package ? ` at ${target}` : ''}. Startup command: ${STARTUP_COMMAND}\n`);
     if (!options.name) return;
-    const scope = options.subscription ? ['--subscription', options.subscription] : [];
-    process.stdout.write(`Deploying to App Service ${options.name} with your Azure CLI sign-in (az webapp deploy).\n`);
-    // The CLI's startup tracking can wait indefinitely on Linux; this script checks /api/health itself instead.
-    az(['webapp', 'deploy', '--resource-group', options.resourceGroup, '--name', options.name, '--src-path', target,
-      '--type', 'zip', '--clean', 'true', '--restart', 'true', '--track-status', 'false', '--only-show-errors', ...scope]);
-    const host = az(['webapp', 'show', '--resource-group', options.resourceGroup, '--name', options.name,
-      '--query', 'defaultHostName', '--output', 'tsv', '--only-show-errors', ...scope], { capture: true }).trim();
-    process.stdout.write(`Deployed. Waiting for https://${host}/api/health …\n`);
-    const health = await waitForHealth(`https://${host}`);
-    process.stdout.write(`Healthy: live ${health.live}${health.searchAuth ? ` (${health.searchAuth})` : ''}${health.industryGraph ? `, industry graph ${health.industryGraph}` : ''}${
-      health.rateLimit ? `, rate limit ${health.rateLimit.requestsPerMinute}/min` : ''}. Run the validation checklist in docs/OPERATIONS.md.\n`);
+    const { build } = await import(pathToFileURL(join(DIST, 'server', 'build-info.mjs')).href);
+    await deploy(options, target, build);
   } finally {
     process.removeListener('SIGINT', interrupted);
     if (temporary) rmSync(temporary, { recursive: true, force: true });
   }
 }
 
-/** Polls /api/health until the new deployment answers (a restart takes about a minute on B1), or fails after the deadline. */
-export async function waitForHealth(origin, { fetchImpl = fetch, attempts = 30, intervalMs = 10000, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+const describeBuild = build => `commit ${build.commit}${build.dirty ? ' with uncommitted changes' : ''}, built ${build.builtAt}`;
+
+/** Zip-deploys one package, then waits until /api/health reports that package's build (not the previous one still running). */
+async function deploy(options, target, build) {
+  const scope = options.subscription ? ['--subscription', options.subscription] : [];
+  process.stdout.write(`Deploying ${describeBuild(build)} to App Service ${options.name} with your Azure CLI sign-in (az webapp deploy).\n`);
+  // The CLI's startup tracking can wait indefinitely on Linux; this script checks /api/health itself instead.
+  az(['webapp', 'deploy', '--resource-group', options.resourceGroup, '--name', options.name, '--src-path', target,
+    '--type', 'zip', '--clean', 'true', '--restart', 'true', '--track-status', 'false', '--only-show-errors', ...scope]);
+  const host = az(['webapp', 'show', '--resource-group', options.resourceGroup, '--name', options.name,
+    '--query', 'defaultHostName', '--output', 'tsv', '--only-show-errors', ...scope], { capture: true }).trim();
+  process.stdout.write(`Deployed. Waiting for https://${host}/api/health to report this build …\n`);
+  const health = await waitForHealth(`https://${host}`, { expectBuild: build });
+  process.stdout.write(`Healthy and serving ${describeBuild(health.build)}: live ${health.live}${health.searchAuth ? ` (${health.searchAuth})` : ''}${health.industryGraph ? `, industry graph ${health.industryGraph}` : ''}${
+    health.rateLimit ? `, rate limit ${health.rateLimit.requestsPerMinute}/min` : ''}. Run the validation checklist in docs/OPERATIONS.md.\n`);
+}
+
+/** Quick rollback: redeploys a package kept from an earlier release exactly as it was built, with no build step. */
+async function redeploy(options) {
+  const target = resolve(options.redeploy);
+  if (!existsSync(target)) fail('The --redeploy package was not found.');
+  const build = packageBuild(readFileSync(target));
+  process.stdout.write(`Redeploying the kept package (${describeBuild(build)}) without building.\n`);
+  await deploy(options, target, build);
+}
+
+const sameBuild = (reported, expected) => reported?.commit === expected.commit && reported?.builtAt === expected.builtAt;
+
+/**
+ * Polls /api/health until the new deployment answers (a restart takes about a minute on B1), or fails after the deadline.
+ * With expectBuild, only a health response reporting that commit and build time counts, so the previous build still
+ * answering during the restart isn't mistaken for success.
+ */
+export async function waitForHealth(origin, { fetchImpl = fetch, attempts = 30, intervalMs = 10000, expectBuild,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+  let serving;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const response = await fetchImpl(`${origin}/api/health`, { signal: AbortSignal.timeout(30000) });
       const body = response.ok ? await response.json() : null;
-      if (body?.status === 'ok') return body;
+      if (body?.status === 'ok' && (!expectBuild || sameBuild(body.build, expectBuild))) return body;
+      if (body?.status === 'ok') serving = body.build || {};
     } catch { /* the site is still restarting */ }
     if (attempt < attempts) await sleep(intervalMs);
   }
+  if (serving) fail(`${origin}/api/health still reports ${serving.commit ? describeBuild(serving) : 'no build identity'}, not ${describeBuild(expectBuild)}. Check the log stream: az webapp log tail.`);
   fail(`${origin}/api/health did not answer after the deployment. Check the log stream: az webapp log tail.`);
 }
 

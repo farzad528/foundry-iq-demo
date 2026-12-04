@@ -5,15 +5,15 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { createVercelApp } from '../lib/vercel-app.mjs';
-import { comparisonEvidenceDigest, evidenceHighlightProblems, evidenceNoteProblems, expectedAnswerProblems, reviewedEvidenceNote } from '../lib/evidence-note.mjs';
+import { createVercelApp, publicBuildIdentity } from '../lib/vercel-app.mjs';
+import { answerReviewFor, comparisonEvidenceDigest, evidenceHighlightProblems, evidenceNoteProblems, expectedAnswerProblems, reviewedEvidenceNote } from '../lib/evidence-note.mjs';
 import { liveStatus, searchOnlyFetch, attemptBudget, attestedMetadata, disabledScenarios, disabledIndustries, graphServiceStatus, LIVE_SCENARIOS } from '../lib/search-adapter.mjs';
-import { transformBindings, reduceAttestations, industryBindingsFrom, checkIndustryCatalog, aboutWithDataSources, industryRecordingProblems, pageWithIndustries, industryGraphFrom, industryGraphPresetProblems, API_ROUTES, apiEntry, rootApiEntry, rootVercelConfig, vercelConfig, VERCEL_PRODUCTION_HOST, AZURE_APP_ORIGIN, shippedRecordings } from './build-vercel.mjs';
+import { transformBindings, reduceAttestations, industryBindingsFrom, checkIndustryCatalog, aboutWithDataSources, industryRecordingProblems, pageWithIndustries, industryGraphFrom, industryGraphPresetProblems, API_ROUTES, apiEntry, rootApiEntry, rootVercelConfig, vercelConfig, VERCEL_PRODUCTION_HOST, AZURE_APP_ORIGIN, shippedRecordings, buildIdentity } from './build-vercel.mjs';
 import { packPrivateBundle, unpackPrivateBundle, buildEnvironment, buildStamp, MAX_BUNDLE_CHARS } from './vercel-build.mjs';
 import { industryCatalog, industryById, filterFields, isFacet, BASE_FILTER } from '../lib/industry.mjs';
 import { SEARCH_API_VERSION, AGENTIC_SEARCH_API_VERSION } from '../config/studio-live.mjs';
 import { illustrationPng } from './generate-studio.mjs';
-import { retryAfterSeconds } from '../lib/studio.mjs';
+import { retryAfterSeconds, studioScenarios } from '../lib/studio.mjs';
 import { imageOnlyQuery } from '../config/studio-languages.mjs';
 import { displayText, notConfigured, passageView, repairMojibake, frontMatter, METADATA_ONLY, snippetRanges } from '../assets/display.mjs';
 import { sanitize, safeUrl } from '../lib/normalize.mjs';
@@ -951,7 +951,96 @@ test('reviewed answers and citations survive replay for every dataset, locale an
   const changed = structuredClone(policy.result);
   changed.enhanced.hits[0].snippet += ' Different evidence.';
   assert.equal(reviewedEvidenceNote(changed, { topK: 10 }, policy, notes.entries[policyKey], notes.imageDigests,
-    recorded.recordedAt, notes.highlights[policyKey], notes.answers[policyKey]), undefined);
+    recorded.recordedAt, notes.highlights[policyKey], notes.answers[policyKey])?.label, undefined);
+});
+
+test('S08 evidence digest ignores per-run graph timings but not graph rows or sources', () => {
+  const load = name => JSON.parse(readFileSync(new URL(`../config/studio-${name}.json`, import.meta.url), 'utf8'));
+  const recorded = load('recorded'), notes = { ...load('notes'), answers: load('answers') };
+  const key = `en|S08|${story[1].query}`;
+  const entry = recorded.entries[key];
+  const live = structuredClone({ ...entry.result, mode: 'live' });
+  for (const statement of live.enhanced.graph.statements) {
+    statement.latencyMs += 917;
+    statement.stats = { ...statement.stats, totalMs: 4321, searchMs: 99, planningMs: 7, documentsFetched: statement.stats.documentsFetched + 3 };
+  }
+  assert.equal(comparisonEvidenceDigest(live, 10), comparisonEvidenceDigest(entry.result, 10));
+  const assess = result => reviewedEvidenceNote(result, { topK: 10 }, entry, notes.entries[key], notes.imageDigests,
+    recorded.recordedAt, notes.highlights?.[key], answerReviewFor(notes.answers, key));
+  const reviewed = assess(live);
+  assert.equal(reviewed.label, notes.entries[key][10].label, 'a timing-only Live difference keeps the reviewed verdict');
+  assert.equal(reviewed.expected.kind, 'answer');
+  for (const change of [
+    result => { result.enhanced.graph.statements[0].rows[0].sources.pop(); },
+    result => { result.enhanced.graph.statements[0].rows[0].values[result.enhanced.graph.statements[0].columns[0]] = 'OTHER'; },
+    result => { result.enhanced.graph.statements[0].rows.pop(); },
+  ]) {
+    const changed = structuredClone(live);
+    change(changed);
+    assert.notEqual(comparisonEvidenceDigest(changed, 10), comparisonEvidenceDigest(entry.result, 10));
+    assert.equal(assess(changed)?.label, undefined, 'changed graph evidence never carries the reviewed verdict');
+    assert.notEqual(assess(changed)?.expected?.kind, 'answer', 'changed graph rows no longer support the reviewed answer');
+  }
+  // An unrelated difference (an extra BEFORE passage) drops the verdict but keeps the still-supported answer.
+  const unrelated = structuredClone(live);
+  unrelated.baseline.hits.push({ ...unrelated.baseline.hits.at(-1), id: 'UNREVIEWED', sourceId: 'UNREVIEWED', snippet: 'Unreviewed passage.' });
+  assert.equal(assess(unrelated).label, undefined);
+  assert.equal(assess(unrelated).expected.kind, 'answer');
+  assert.equal(assess(unrelated).expected.text, answerReviewFor(notes.answers, key).text);
+});
+
+test('Live shows the expected answer and marks when their own checks pass, without the verdict', () => {
+  const load = name => JSON.parse(readFileSync(new URL(`../config/studio-${name}.json`, import.meta.url), 'utf8'));
+  const recorded = load('recorded'), notes = { ...load('notes'), answers: load('answers') };
+  const key = `en|S07|${story[0].query}`;
+  const entry = recorded.entries[key];
+  const assess = result => reviewedEvidenceNote(result, { topK: 10 }, entry, notes.entries[key], notes.imageDigests,
+    recorded.recordedAt, notes.highlights[key], notes.answers[key]);
+  const live = structuredClone({ ...entry.result, mode: 'live' });
+  // Same reviewed passages, but an unreviewed passage is appended: the digest no longer matches.
+  live.baseline.hits.push({ ...live.baseline.hits.at(-1), id: 'UNREVIEWED', sourceId: 'UNREVIEWED', snippet: 'Unreviewed passage.' });
+  assert.notEqual(comparisonEvidenceDigest(live), notes.entries[key][10].evidence);
+  const partial = assess(live);
+  assert.equal(partial.label, undefined);
+  assert.equal(partial.text, undefined);
+  assert.equal(partial.expected.kind, 'answer');
+  assert.equal(partial.expected.text, notes.answers[key].text);
+  assert.ok(partial.highlights.enhanced.length);
+  assert.match(partial.source, /^Expected answer and evidence marks reviewed against/);
+  assert.equal(assess({ ...live, mode: 'sample' }), undefined, 'only Live results get the partial note');
+  const missing = structuredClone(live);
+  for (const side of ['baseline', 'enhanced']) missing[side].hits = missing[side].hits.map(hit => ({ ...hit, id: `X-${hit.id}`, sourceId: `X-${hit.sourceId}` }));
+  assert.equal(assess(missing), undefined, 'without the reviewed sources nothing is shown');
+  // A cited passage whose text changed under the same source ID no longer supports the reviewed answer.
+  const cited = new Set(notes.answers[key].sources);
+  const rewritten = structuredClone(live);
+  rewritten.enhanced.hits.find(hit => cited.has(hit.sourceId)).snippet = 'Rewritten passage with different guidance.';
+  assert.notEqual(assess(rewritten)?.expected?.kind, 'answer');
+  // A change to an uncited AFTER passage leaves the answer's support intact.
+  const uncited = structuredClone(live);
+  const other = uncited.enhanced.hits.find(hit => !cited.has(hit.sourceId));
+  assert.ok(other, 'the recording has an uncited AFTER passage');
+  other.snippet += ' Unrelated change.';
+  assert.equal(assess(uncited).expected.kind, 'answer');
+  assert.equal(assess(uncited).expected.text, notes.answers[key].text);
+});
+
+test('Live keeps a topic answer only while its referenced topic shares are unchanged', () => {
+  const load = name => JSON.parse(readFileSync(new URL(`../config/studio-${name}.json`, import.meta.url), 'utf8'));
+  const recorded = load('recorded'), notes = { ...load('notes'), answers: load('answers') };
+  const key = Object.keys(notes.answers).find(item => item.startsWith('en|S09|') && notes.answers[item].topics && recorded.entries[item]);
+  const entry = recorded.entries[key];
+  const assess = result => reviewedEvidenceNote(result, { topK: 10 }, entry, notes.entries[key], notes.imageDigests,
+    recorded.recordedAt, notes.highlights?.[key], notes.answers[key]);
+  const live = structuredClone({ ...entry.result, mode: 'live' });
+  live.baseline.hits.push({ ...live.baseline.hits.at(-1), id: 'UNREVIEWED', sourceId: 'UNREVIEWED', snippet: 'Unreviewed passage.' });
+  assert.equal(assess(live).label, undefined);
+  assert.equal(assess(live).expected.kind, 'answer', 'an unrelated difference keeps the topic answer');
+  const titles = new Set(notes.answers[key].topics);
+  const shifted = structuredClone(live);
+  const walk = items => items.flatMap(item => [item, ...walk(item.children || [])]);
+  walk(shifted.enhanced.topics.hierarchy).find(topic => titles.has(topic.title)).proportion += 0.1;
+  assert.equal(assess(shifted)?.expected, undefined, 'a changed share no longer supports the reviewed percentages');
 });
 
 test('the evidence verdict distinguishes rank changes, ties and visible part coverage', () => {
@@ -2102,4 +2191,72 @@ test('recording filters match the committed recording and evidence-note key form
         keys.filter(key => ['zava', 'retail'].includes(industryOf(key))));
     }
   }
+});
+
+test('each scenario leads with a curated example whose review shows a BEFORE gap, when one exists', async () => {
+  const load = name => JSON.parse(readFileSync(new URL(`../config/studio-${name}.json`, import.meta.url), 'utf8'));
+  const recorded = load('recorded'), notes = { ...load('notes'), answers: load('answers') };
+  const enabled = industryCatalog.industries.map(item => item.id);
+  const graphIndustries = enabled.filter(gData);
+  const graph = { service: new URL(G_ENDPOINT).hostname.split('.')[0], apiVersion: AGENTIC_SEARCH_API_VERSION,
+    industries: Object.fromEntries(graphIndustries.map(id => [id, gBinding(id)])),
+    attestations: { apiVersion: SEARCH_API_VERSION, entries: graphIndustries.flatMap(gSchemas) } };
+  const { app } = industryHarness({ enabled, recorded, notes, graph });
+  const labelOf = (prefix, id, query) => notes.entries[`${prefix}${id}|${String(query ?? '').trim()}`]?.[10]?.label;
+  const gapLabel = label => label !== undefined && label !== 'No material gap';
+  const check = (prefix, scenarios, where) => {
+    for (const scenario of scenarios) {
+      const presets = scenario.demoPresets || [];
+      if (!presets.length) continue;
+      // An image-only example is reviewed under the scenario's image-only query.
+      const presetLabel = preset => labelOf(prefix, scenario.id, preset.query || (preset.image ? scenario.imageOnlyQuery : ''));
+      if (!presets.some(preset => gapLabel(presetLabel(preset)))) continue;
+      assert.ok(gapLabel(presetLabel(presets[0])), `${where} ${scenario.id}: the first example is reviewed as a BEFORE gap`);
+      assert.ok(gapLabel(labelOf(prefix, scenario.id, scenario.sampleQuery)), `${where} ${scenario.id}: the default query is reviewed as a BEFORE gap`);
+      assert.ok(presets.some(preset => preset.query === scenario.sampleQuery), `${where} ${scenario.id}: the default is a curated example`);
+      if (presets[0].query) assert.equal(scenario.sampleQuery, presets[0].query, `${where} ${scenario.id}: the default is the first example`);
+    }
+  };
+  const zava = {};
+  for (const language of ['en', 'fr', 'es', 'de', 'ja']) {
+    const { scenarios } = await (await catalogFor(app, `?language=${language}`, gEnv())).json();
+    check(`${language}|`, scenarios, language);
+    zava[language] = scenarios;
+  }
+  for (const id of enabled) check(`${id}|en|`, (await (await catalogFor(app, `?industry=${id}`, gEnv())).json()).scenarios, id);
+  // Zava S08 used to open on a reviewed "No material gap"; it now opens on the recall-isolation case, a missing connection.
+  const s08 = zava.en.find(scenario => scenario.id === 'S08');
+  assert.match(s08.sampleQuery, /^Which customer support case involves a production lot/);
+  assert.equal(labelOf('en|', 'S08', s08.sampleQuery), 'Missing connection');
+  // Only the order changes: the same examples are offered.
+  const plain = studioScenarios({}, 'en').find(scenario => scenario.id === 'S08');
+  assert.deepEqual(s08.demoPresets.map(preset => preset.query).sort(), plain.demoPresets.map(preset => preset.query).sort());
+  // S11 opens on reviewed AFTER wins too: the image-only blue hat first and a text query BEFORE misses.
+  for (const [language, scenarios] of Object.entries(zava)) {
+    const s11 = scenarios.find(scenario => scenario.id === 'S11');
+    assert.ok(s11.demoPresets[0].image && !s11.demoPresets[0].query, `${language} S11 leads with the image-only example`);
+    assert.equal(labelOf(`${language}|`, 'S11', s11.imageOnlyQuery), 'Missing evidence');
+    assert.equal(labelOf(`${language}|`, 'S11', s11.sampleQuery), 'Missing evidence');
+  }
+});
+
+test('/api/health reports which build is serving: commit and build time only', async () => {
+  const commit = 'c'.repeat(40), builtAt = '2026-09-25T20:58:13.700Z';
+  const health = async build => (await (await createVercelApp({ liveConfig, attestations: attestations(), log: () => {}, build })
+    .handle('health', new Request(`${ORIGIN}/api/health`), env())).json()).build;
+  assert.deepEqual(await health({ commit, builtAt }), { commit, builtAt });
+  assert.deepEqual(await health({ commit, builtAt, dirty: true }), { commit, dirty: true, builtAt });
+  assert.equal(await health(undefined), undefined, 'tests and older builds report no build');
+  // Anything else in the build data, or a malformed value, never reaches the response.
+  assert.deepEqual(publicBuildIdentity({ commit: `${commit}; ${KEY}`, builtAt: 'yesterday', branch: 'secret', dirty: 'yes' }), { commit: 'unknown' });
+});
+
+test('the build records its commit from Vercel or the checkout, flagged when the working tree has changes', () => {
+  const now = () => new Date('2026-09-25T20:58:13.700Z');
+  const head = 'd'.repeat(40), vercelSha = 'e'.repeat(40);
+  const git = (status = '') => args => args[0] === 'rev-parse' ? head : status;
+  assert.deepEqual(buildIdentity({}, git(), now), { commit: head, builtAt: '2026-09-25T20:58:13.700Z' });
+  assert.deepEqual(buildIdentity({}, git(' M lib/studio.mjs'), now), { commit: head, dirty: true, builtAt: '2026-09-25T20:58:13.700Z' });
+  assert.deepEqual(buildIdentity({ VERCEL_GIT_COMMIT_SHA: vercelSha }, git(' M x'), now), { commit: vercelSha, builtAt: '2026-09-25T20:58:13.700Z' });
+  assert.deepEqual(buildIdentity({}, () => null, now), { commit: 'unknown', builtAt: '2026-09-25T20:58:13.700Z' }, 'no git: unknown, never a failure');
 });

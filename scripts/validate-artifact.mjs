@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLocalServer } from './serve.mjs';
 
 const dir = fileURLToPath(new URL('../dist/vercel', import.meta.url));
@@ -13,7 +13,7 @@ const files = (root, prefix = '') => readdirSync(join(root, prefix)).flatMap(nam
   return statSync(join(root, path)).isDirectory() ? files(root, path) : [path];
 });
 assert.ok(existsSync(dir), 'dist/vercel is missing. Run npm run build first.');
-for (const path of ['vercel.json', 'package.json', '.vercelignore', 'server/app.mjs', 'server/private-data.mjs', 'server/recorded-data.mjs', 'server/notes-data.mjs', 'server/lib/evidence-note.mjs',
+for (const path of ['vercel.json', 'package.json', '.vercelignore', 'server/app.mjs', 'server/private-data.mjs', 'server/recorded-data.mjs', 'server/notes-data.mjs', 'server/build-info.mjs', 'server/lib/evidence-note.mjs',
   'api/scenarios.mjs', 'api/health.mjs', 'api/demo/prepare.mjs', 'api/demo/run.mjs', 'public/index.html', 'public/about.html', 'public/404.html',
   'public/assets/client.mjs', 'public/assets/graph-viz.mjs', 'public/assets/studio-guide.mjs', 'public/assets/foundry.svg', 'public/favicon.ico']) assert.ok(existsSync(join(dir, path)), `missing ${path}`);
 
@@ -50,7 +50,11 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 try {
   const health = await fetch(`${origin}/api/health`);
   assert.equal(health.status, 200);
-  assert.equal((await health.json()).status, 'ok');
+  const healthBody = await health.json();
+  assert.equal(healthBody.status, 'ok');
+  const { build } = await import(pathToFileURL(join(dir, 'server', 'build-info.mjs')).href);
+  assert.equal(healthBody.build?.commit, build.commit, 'health reports the built commit');
+  assert.equal(healthBody.build?.builtAt, build.builtAt);
   const page = await fetch(`${origin}/`);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
