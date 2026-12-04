@@ -7,8 +7,8 @@ import { request as httpRequest } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32, inflateRawSync } from 'node:zlib';
-import { createLocalServer, listenAddress, proxyTrusted } from './serve.mjs';
+import { brotliDecompressSync, crc32, gunzipSync, inflateRawSync } from 'node:zlib';
+import { acceptedEncoding, createLocalServer, listenAddress, proxyTrusted } from './serve.mjs';
 import { APP_PACKAGE, packageEntries, packagePathAllowed, parseArgs, waitForHealth, zipArchive } from './deploy-appservice.mjs';
 import { createTokenProvider, managedIdentity, IDENTITY_API_VERSION, SEARCH_TOKEN_RESOURCE } from '../lib/managed-identity.mjs';
 import { clientAddress, clientBucket, createRateLimiter, rateLimitSettings } from '../lib/rate-limit.mjs';
@@ -79,6 +79,86 @@ test('forwarded scheme and client headers are honored only behind a trusted fron
       }
     }
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const rawGet = (url, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const req = httpRequest(url, { method, headers }, response => {
+    const chunks = [];
+    response.on('data', chunk => chunks.push(chunk)).on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) })).on('error', reject);
+  }).on('error', reject);
+  req.end(body);
+});
+
+test('static files and API responses are compressed, revalidated by ETag, and odd methods or paths fail cleanly', async () => {
+  assert.equal(acceptedEncoding('gzip, deflate, br'), 'br');
+  assert.equal(acceptedEncoding('br;q=0, gzip'), 'gzip');
+  assert.equal(acceptedEncoding('identity'), undefined);
+  const dir = fakeDist();
+  const script = `export const app = ${'x'.repeat(4000)};\n`;
+  writeFileSync(join(dir, 'public', 'assets', 'client.mjs'), script);
+  writeFileSync(join(dir, 'server', 'app.mjs'), `export const app = { handle: async () => Response.json({ text: '${'y'.repeat(4000)}' }) };\n`);
+  const server = await createLocalServer({ dir, env: {} });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const asset = await rawGet(`${base}/assets/client.mjs`, { headers: { 'accept-encoding': 'gzip' } });
+    assert.equal(asset.headers['content-encoding'], 'gzip');
+    assert.equal(asset.headers.vary, 'Accept-Encoding');
+    assert.equal(asset.headers['x-frame-options'], 'DENY');
+    assert.equal(gunzipSync(asset.body).toString(), script);
+    assert.ok(asset.body.length < script.length / 10);
+    const plain = await rawGet(`${base}/assets/client.mjs`);
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.equal(plain.body.toString(), script);
+    assert.equal((await rawGet(`${base}/assets/client.mjs`, { headers: { 'if-none-match': asset.headers.etag } })).status, 304);
+    assert.equal((await rawGet(`${base}/assets/client.mjs`, { headers: { 'if-none-match': '"stale"' } })).status, 200);
+    const api = await rawGet(`${base}/api/health`, { headers: { 'accept-encoding': 'br' } });
+    assert.equal(api.headers['content-encoding'], 'br');
+    assert.equal(JSON.parse(brotliDecompressSync(api.body)).text.length, 4000);
+    const bad = await rawGet(`${base}/%E0%A4%A`);
+    assert.equal(bad.status, 404, 'malformed percent-encoding is not a server error');
+    assert.match(bad.body.toString(), /Not found/);
+    const post = await rawGet(`${base}/index.html`, { method: 'POST' });
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.allow, 'GET, HEAD');
+    const head = await rawGet(`${base}/`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(head.body.length, 0);
+    const oversize = await rawGet(`${base}/api/demo/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: Buffer.alloc(1024 * 1024 + 1) });
+    assert.equal(oversize.status, 413);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a client that disconnects mid-comparison aborts the request signal the app passes to Search', async () => {
+  const dir = fakeDist();
+  writeFileSync(join(dir, 'server', 'app.mjs'), 'export const app = { handle: (route, request) => new Promise(resolve => {\n'
+    + '  globalThis.studioTestStarted?.();\n'
+    + '  request.signal.addEventListener("abort", () => { globalThis.studioTestAborted?.(); resolve(new Response(null, { status: 499 })); });\n'
+    + '}) };\n');
+  const server = await createLocalServer({ dir, env: {} });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const started = new Promise(resolve => { globalThis.studioTestStarted = resolve; });
+  const aborted = new Promise(resolve => { globalThis.studioTestAborted = resolve; });
+  try {
+    const controller = new AbortController();
+    const pending = fetch(`http://127.0.0.1:${server.address().port}/api/demo/run`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' }, signal: controller.signal });
+    await started;
+    controller.abort();
+    await assert.rejects(pending);
+    await Promise.race([aborted, new Promise((_, reject) => setTimeout(() => reject(new Error('server signal was not aborted')), 5000))]);
+  } finally {
+    delete globalThis.studioTestStarted;
+    delete globalThis.studioTestAborted;
+    server.closeAllConnections();
+    server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

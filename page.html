@@ -15,6 +15,12 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <script src="/assets/theme.js"></script>
   <link rel="stylesheet" href="/assets/styles.css">
+  <!-- client.mjs imports these; preloading them avoids a second round trip before the page can run. -->
+  <link rel="modulepreload" href="/assets/client.mjs">
+  <link rel="modulepreload" href="/assets/header.mjs">
+  <link rel="modulepreload" href="/assets/display.mjs">
+  <link rel="modulepreload" href="/assets/graph-viz.mjs">
+  <link rel="modulepreload" href="/assets/studio-guide.mjs">
 </head>
 <body>
   <header class="topbar">

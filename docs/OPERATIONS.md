@@ -635,6 +635,11 @@ How the code supports it:
 
 - **Bind address.** `serve.mjs` listens on `HOST` and `PORT`. App Service sets `PORT`; `HOST` defaults to `0.0.0.0`
   there (detected through `WEBSITE_SITE_NAME`) and to `127.0.0.1` everywhere else.
+- **Serving.** Like Vercel's edge, `serve.mjs` compresses text responses of 1 KiB or more (Brotli, else gzip, by
+  `Accept-Encoding`) and sends static files with an `ETag` and `Cache-Control: public, max-age=0, must-revalidate`, so
+  repeat visits get `304`. Static files are read once and kept in memory. A client that disconnects or presses Cancel
+  aborts its comparison and the Search calls in flight. On `SIGTERM` the server stops accepting connections and lets
+  in-flight comparisons finish.
 - **Front end.** App Service ends TLS at its front end. Behind it (`TRUST_PROXY`, `true` by default on App Service),
   `X-Forwarded-Proto` keeps same-origin checks and HSTS correct, and the rightmost `X-Forwarded-For` entry (the one the
   front end appends) identifies the client. Elsewhere these headers are ignored, so a client cannot choose them.
