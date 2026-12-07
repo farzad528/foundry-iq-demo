@@ -3,6 +3,7 @@
 // Without the private files this builds the public Sample-only app (recorded Zava Sample, Live off). No Azure calls are made.
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { illustrationPng } from './generate-studio.mjs';
@@ -18,6 +19,20 @@ const out = join(root, 'dist', 'vercel');
 // Public files served from /samples (citations, S10 PDFs, S11 example images) and server-side config modules.
 export const sampleFiles = () => readdirSync('samples').filter(name => /^zava-[a-z0-9-]+\.(?:md|csv|pdf|svg)$/.test(name)).sort().map(name => `samples/${name}`);
 export const serverConfigFiles = () => readdirSync('config').filter(name => /^studio-(?!recorded)[a-z-]+\.(?:mjs|json)$/.test(name)).sort().map(name => `config/${name}`);
+/**
+ * Which commit this build is from, reported by /api/health so a deployment or rollback can be verified. Vercel provides
+ * VERCEL_GIT_COMMIT_SHA; elsewhere the checkout's HEAD is used, flagged dirty when the working tree has changes.
+ */
+export function buildIdentity(env = process.env, git = args => {
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return result.status === 0 ? result.stdout.trim() : null;
+}, now = () => new Date()) {
+  const sha = value => /^[0-9a-f]{40}$/.test(value || '') ? value : null;
+  const fromVercel = sha(env.VERCEL_GIT_COMMIT_SHA);
+  const commit = fromVercel || sha(git(['rev-parse', 'HEAD'])) || 'unknown';
+  const dirty = !fromVercel && commit !== 'unknown' && Boolean(git(['status', '--porcelain', '--untracked-files=no']));
+  return { commit, ...(dirty ? { dirty: true } : {}), builtAt: now().toISOString() };
+}
 export const SERVER_MODULES = Object.freeze(['lib/protocol.mjs', 'lib/normalize.mjs', 'lib/studio.mjs', 'lib/native-graph.mjs', 'lib/industry.mjs', 'lib/industry-graph.mjs',
   'lib/managed-identity.mjs', 'lib/rate-limit.mjs',
   'lib/search-adapter.mjs', 'lib/evidence-note.mjs', 'lib/vercel-app.mjs']);
@@ -498,7 +513,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     + `export const liveConfig = ${JSON.stringify(liveConfig)};\nexport const attestations = ${JSON.stringify(attestations)};\nexport const industries = ${JSON.stringify(industries)};\n`);
   write('server/recorded-data.mjs', `export const recorded = ${JSON.stringify(shippedRecordings(recorded, industryCatalog, enabledIndustries))};\n`);
   write('server/notes-data.mjs', `export const notes = ${JSON.stringify(shippedRecordings(notes, industryCatalog, enabledIndustries))};\n`);
-  write('server/app.mjs', "import { createVercelApp } from './lib/vercel-app.mjs';\nimport { liveConfig, attestations, industries } from './private-data.mjs';\nimport { recorded } from './recorded-data.mjs';\nimport { notes } from './notes-data.mjs';\n\nexport const app = createVercelApp({ liveConfig, attestations, recorded, notes, industries });\n");
+  const build = buildIdentity();
+  write('server/build-info.mjs', `export const build = ${JSON.stringify(build)};\n`);
+  write('server/app.mjs', "import { createVercelApp } from './lib/vercel-app.mjs';\nimport { liveConfig, attestations, industries } from './private-data.mjs';\nimport { recorded } from './recorded-data.mjs';\nimport { notes } from './notes-data.mjs';\nimport { build } from './build-info.mjs';\n\nexport const app = createVercelApp({ liveConfig, attestations, recorded, notes, industries, build });\n");
   for (const { file, route, verb } of API_ROUTES) write(file, apiEntry(route, verb, `${'../'.repeat(file.split('/').length - 1)}server/app.mjs`));
   write('vercel.json', `${JSON.stringify(vercelConfig({ outputDirectory: 'public', serverFiles: 'server/**' }), null, 2)}\n`);
   write('package.json', JSON.stringify({ name: 'foundry-iq-studio-live', version: '1.0.0', private: true, type: 'module', engines: { node: '26.x' } }) + '\n');
@@ -517,4 +534,5 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (publicBuild) process.stdout.write(`Built dist/vercel as the public Sample-only app (${matrix.length} recorded Sample scenario/language pairs, Live unavailable, no industries). Public scan clean. No Azure calls performed.\n`);
   else process.stdout.write(`Built dist/vercel (${matrix.filter(item => item.endsWith('attested')).length} attested live scenario/language pairs, industries: ${enabledIndustries.join(',') || 'none'}, `
     + `${matrix.filter(item => item.endsWith('gated')).length} gated, ${matrix.filter(item => item.endsWith('not_configured')).length} industry graph not configured). Private data SHA-256 ${digest}. Public scan clean. No Azure calls performed.\n`);
+  process.stdout.write(`Build identity (reported by /api/health): commit ${build.commit}${build.dirty ? ' with uncommitted changes' : ''}, built ${build.builtAt}.\n`);
 }

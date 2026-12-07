@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliDecompressSync, crc32, gunzipSync, inflateRawSync } from 'node:zlib';
 import { acceptedEncoding, createLocalServer, listenAddress, proxyTrusted } from './serve.mjs';
-import { APP_PACKAGE, packageEntries, packagePathAllowed, parseArgs, waitForHealth, zipArchive } from './deploy-appservice.mjs';
+import { APP_PACKAGE, packageBuild, packageEntries, packagePathAllowed, parseArgs, readArchive, waitForHealth, zipArchive } from './deploy-appservice.mjs';
 import { createTokenProvider, managedIdentity, IDENTITY_API_VERSION, SEARCH_TOKEN_RESOURCE } from '../lib/managed-identity.mjs';
 import { clientAddress, clientBucket, createRateLimiter, rateLimitSettings } from '../lib/rate-limit.mjs';
 
@@ -399,4 +399,44 @@ test('after a deployment the helper waits for /api/health instead of the CLI sta
   assert.deepEqual(seen, Array(3).fill('https://studio.azurewebsites.net/api/health'));
   await assert.rejects(waitForHealth('https://studio.azurewebsites.net', { attempts: 2, sleep: async () => {},
     fetchImpl: async () => new Response('down', { status: 503 }) }), /did not answer/);
+});
+
+test('a quick rollback redeploys a kept package as-is, and only with the target web app', () => {
+  const kept = join(tmpdir(), 'studio-previous.zip');
+  assert.deepEqual(parseArgs(['-g', 'rg', '-n', 'studio', '--redeploy', kept]),
+    { skipBuild: false, sampleOnly: false, resourceGroup: 'rg', name: 'studio', redeploy: kept });
+  assert.throws(() => parseArgs(['--redeploy', kept]), /--redeploy deploys a kept package as-is/);
+  for (const extra of [['--skip-build'], ['--sample-only'], ['--package', kept], ['--bundle-file', kept]]) {
+    assert.throws(() => parseArgs(['-g', 'rg', '-n', 'studio', '--redeploy', kept, ...extra]), /--redeploy deploys a kept package as-is/, extra[0]);
+  }
+  assert.throws(() => parseArgs(['-g', 'rg', '-n', 'studio', '--redeploy', 'a&b.zip']), /--redeploy contains unsupported characters/);
+});
+
+test('a kept package carries the build identity its redeploy is verified against', () => {
+  const commit = 'a'.repeat(40), builtAt = '2026-09-25T20:00:00.000Z';
+  const files = (build = `export const build = ${JSON.stringify({ commit, builtAt })};\n`) => [
+    { name: 'package.json', data: Buffer.from('{}') }, { name: 'scripts/serve.mjs', data: Buffer.from('//') },
+    { name: 'dist/vercel/server/app.mjs', data: Buffer.from('//') },
+    ...(build === null ? [] : [{ name: 'dist/vercel/server/build-info.mjs', data: Buffer.from(build) }])];
+  const archive = zipArchive(files());
+  assert.deepEqual([...readArchive(archive).keys()], files().map(entry => entry.name));
+  assert.deepEqual(packageBuild(archive), { commit, builtAt });
+  assert.deepEqual(packageBuild(zipArchive(files(`export const build = ${JSON.stringify({ commit, builtAt, dirty: true })};\n`))), { commit, builtAt, dirty: true });
+  assert.throws(() => packageBuild(zipArchive(files(null))), /no build identity/, 'packages from before build reporting');
+  assert.throws(() => packageBuild(zipArchive(files('export const build = {"commit":"unknown","builtAt":"2026-09-25T20:00:00.000Z"};\n'))), /no build identity/);
+  assert.throws(() => packageBuild(zipArchive(files().slice(1))), /missing package\.json/);
+  assert.throws(() => packageBuild(Buffer.from('not a zip')), /not a ZIP/);
+});
+
+test('after a deployment or rollback the helper waits until /api/health reports the deployed build', async () => {
+  const expectBuild = { commit: 'b'.repeat(40), builtAt: '2026-09-25T21:00:00.000Z' };
+  const previous = { status: 'ok', live: 'configured', build: { commit: 'a'.repeat(40), builtAt: '2026-09-24T21:00:00.000Z' } };
+  const replies = [previous, { status: 'ok', live: 'configured' }, { status: 'ok', live: 'configured', build: expectBuild }];
+  let calls = 0;
+  const health = await waitForHealth('https://studio.azurewebsites.net', { expectBuild, sleep: async () => {},
+    fetchImpl: async () => Response.json(replies[calls++]) });
+  assert.equal(calls, 3, 'the previous build answering during the restart is not success');
+  assert.deepEqual(health.build, expectBuild);
+  await assert.rejects(waitForHealth('https://studio.azurewebsites.net', { expectBuild, attempts: 2, sleep: async () => {},
+    fetchImpl: async () => Response.json(previous) }), /still reports commit a{40}, built 2026-09-24T21:00:00\.000Z, not commit b{40}/);
 });
