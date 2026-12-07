@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliDecompressSync, crc32, gunzipSync, inflateRawSync } from 'node:zlib';
 import { acceptedEncoding, createLocalServer, listenAddress, proxyTrusted } from './serve.mjs';
-import { APP_PACKAGE, packageBuild, packageEntries, packagePathAllowed, parseArgs, readArchive, waitForHealth, zipArchive } from './deploy-appservice.mjs';
+import { APP_PACKAGE, dosDateTime, packageBuild, packageEntries, packagePathAllowed, parseArgs, readArchive, waitForHealth, zipArchive } from './deploy-appservice.mjs';
 import { createTokenProvider, managedIdentity, IDENTITY_API_VERSION, SEARCH_TOKEN_RESOURCE } from '../lib/managed-identity.mjs';
 import { clientAddress, clientBucket, createRateLimiter, rateLimitSettings } from '../lib/rate-limit.mjs';
 
@@ -368,6 +368,24 @@ test('the App Service package holds the server, its runtime files and a start sc
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('package entries carry the build time, so App Service replaces changed files of unchanged size', () => {
+  const entries = [{ name: 'dist/vercel/server/notes-data.mjs', data: Buffer.from('export const notes = 1;\n') }];
+  const stamps = archive => {
+    const central = archive.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    return { local: [archive.readUInt16LE(10), archive.readUInt16LE(12)], central: [archive.readUInt16LE(central + 12), archive.readUInt16LE(central + 14)] };
+  };
+  // 2026-12-07T14:52:38Z: DOS date (46 << 9 | 12 << 5 | 7) and time (14 << 11 | 52 << 5 | 19), in UTC.
+  const expected = [(14 << 11) | (52 << 5) | 19, (46 << 9) | (12 << 5) | 7];
+  assert.deepEqual(dosDateTime('2026-12-07T14:52:38.024Z'), { time: expected[0], date: expected[1] });
+  const archive = zipArchive(entries, '2026-12-07T14:52:38.024Z');
+  assert.deepEqual(stamps(archive), { local: expected, central: expected });
+  assert.deepEqual(zipArchive(entries, '2026-12-07T14:52:38.024Z'), archive, 'the same build still gives an identical package');
+  const next = stamps(zipArchive(entries, '2026-12-07T15:30:00.000Z'));
+  assert.notDeepEqual(next.local, expected, 'a later build is newer than the deployed copy');
+  assert.equal(dosDateTime('2026-12-07T23:59:59.999Z').date, expected[1], 'UTC, not the local time zone');
+  for (const bad of ['yesterday', '1979-12-31T23:59:59Z', '2108-01-01T00:00:00Z']) assert.throws(() => dosDateTime(bad), /from 1980 to 2107/, bad);
 });
 
 test('the deploy helper validates its arguments and never writes the private package into the repository', () => {
