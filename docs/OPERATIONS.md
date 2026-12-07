@@ -737,7 +737,10 @@ interrupted"), run it again; nothing is deployed until an upload completes. The 
 input, so it is **not** an App Service app setting. The build prints the private data SHA-256; it matches Vercel
 production when the inputs are the same. The package holds the private server bundle, so `--package <zip>` writes only
 outside the repository (or under `dist/`), and the temporary package is deleted afterwards, also on Ctrl+C.
-`--skip-build` deploys the current `dist/vercel`.
+`--skip-build` deploys the current `dist/vercel`. Every package entry is stamped with the build's `builtAt` time (UTC):
+App Service's deployment sync skips a file whose size and timestamp match the deployed copy, so the former fixed
+1980 date could leave a changed file of unchanged size in place. Packages built before this change still carry the
+1980 date; after redeploying one, compare the deployed files with the package.
 
 After deploying, check `https://<default host name>/api/health` (`live: configured`, `searchAuth: managed_identity`,
 `industryGraph: configured`, `rateLimit`, and `build.commit` matching the commit you meant to ship), then run the

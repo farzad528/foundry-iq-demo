@@ -86,10 +86,23 @@ export function packageEntries(root = ROOT) {
   ];
 }
 
-const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01, so identical inputs give identical packages.
+/**
+ * The ZIP (MS-DOS) date and time for an instant, in UTC at two-second resolution. Entries are stamped with the build time:
+ * App Service's deployment sync skips a file whose size and timestamp match the deployed copy, so a fixed date would keep
+ * stale files that changed without changing size. The same build still gives an identical package.
+ */
+export function dosDateTime(instant) {
+  const at = new Date(instant);
+  if (Number.isNaN(at.getTime()) || at.getUTCFullYear() < 1980 || at.getUTCFullYear() > 2107) fail('The package time must be a date from 1980 to 2107.');
+  return {
+    date: ((at.getUTCFullYear() - 1980) << 9) | ((at.getUTCMonth() + 1) << 5) | at.getUTCDate(),
+    time: (at.getUTCHours() << 11) | (at.getUTCMinutes() << 5) | Math.floor(at.getUTCSeconds() / 2),
+  };
+}
 
 /** Minimal deflate ZIP with forward-slash names and Unix file modes, which App Service's Linux extraction expects. */
-export function zipArchive(entries) {
+export function zipArchive(entries, modified = '1980-01-01T00:00:00Z') {
+  const { date, time } = dosDateTime(modified);
   const locals = [];
   const centrals = [];
   let offset = 0;
@@ -105,8 +118,8 @@ export function zipArchive(entries) {
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x0800, 6); // UTF-8 names
     local.writeUInt16LE(8, 8); // deflate
-    local.writeUInt16LE(0, 10);
-    local.writeUInt16LE(DOS_DATE, 12);
+    local.writeUInt16LE(time, 10);
+    local.writeUInt16LE(date, 12);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(compressed.length, 18);
     local.writeUInt32LE(data.length, 22);
@@ -118,8 +131,8 @@ export function zipArchive(entries) {
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0x0800, 8);
     central.writeUInt16LE(8, 10);
-    central.writeUInt16LE(0, 12);
-    central.writeUInt16LE(DOS_DATE, 14);
+    central.writeUInt16LE(time, 12);
+    central.writeUInt16LE(date, 14);
     central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(compressed.length, 20);
     central.writeUInt32LE(data.length, 24);
@@ -216,7 +229,8 @@ async function main(options) {
     fail('This build is the public Sample-only app (no private inputs), so Live and industries would be missing. '
       + 'Set the private inputs (see docs/OPERATIONS.md) or pass --sample-only to deploy it anyway.');
   }
-  const archive = zipArchive(packageEntries());
+  const { build } = await import(pathToFileURL(join(DIST, 'server', 'build-info.mjs')).href);
+  const archive = zipArchive(packageEntries(), build.builtAt);
   const temporary = options.package ? null : mkdtempSync(join(tmpdir(), 'studio-appservice-'));
   const target = options.package ? resolve(options.package) : join(temporary, 'studio-appservice.zip');
   // The package holds the private server bundle: remove it even if the operator interrupts the deployment.
@@ -226,7 +240,6 @@ async function main(options) {
     writeFileSync(target, archive, { mode: 0o600 });
     process.stdout.write(`Packaged ${(archive.length / 1048576).toFixed(1)} MB${options.package ? ` at ${target}` : ''}. Startup command: ${STARTUP_COMMAND}\n`);
     if (!options.name) return;
-    const { build } = await import(pathToFileURL(join(DIST, 'server', 'build-info.mjs')).href);
     await deploy(options, target, build);
   } finally {
     process.removeListener('SIGINT', interrupted);
